@@ -1,0 +1,58 @@
+{
+  "name": "work-from-home",
+  "productName": "Work From Home",
+  "private": true,
+  "version": "0.1.0",
+  "main": "dist-electron/main.js",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "build:win": "npm run build && electron-builder --win",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "build": {
+    "npmRebuild": false,
+    "appId": "com.workfromhome.app",
+    "productName": "Work From Home",
+    "directories": {
+      "output": "output-build"
+    },
+    "win": {
+      "target": "portable",
+      "icon": "build/icon.png"
+    }
+  },
+  "dependencies": {
+    "@google/generative-ai": "^0.24.1",
+    "@gsap/react": "^2.1.2",
+    "@lixen/edge-tts": "^1.2.6",
+    "@ziplayer/tts": "^1.0.0",
+    "edge-tts-universal": "^1.4.0",
+    "firebase": "^12.15.0",
+    "gsap": "^3.15.0",
+    "lucide-react": "^1.22.0",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "uiohook-napi": "^1.5.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.2",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.2",
+    "electron": "^42.5.0",
+    "electron-builder": "^26.15.3",
+    "jimp": "^1.6.1",
+    "oxlint": "^1.69.0",
+    "png-to-ico": "^3.0.1",
+    "typescript": "~6.0.2",
+    "vite": "^8.1.0",
+    "vite-plugin-electron": "^1.1.0",
+    "vite-plugin-electron-renderer": "^1.0.0",
+    "vitest": "^4.1.9"
+  }
+}

@@ -1,0 +1,6 @@
+@layer reset, tokens, components, utilities, page;
+
+@import "./css/sanitize.css" layer(reset);
+@import "./css/tokens.css" layer(tokens);
+@import "./css/components.css" layer(components);
+@import "./css/utilities.css" layer(utilities);

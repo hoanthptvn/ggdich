@@ -1,0 +1,94 @@
+/* ==========================================================================
+   TOKENS & BASE STYLES
+   ========================================================================== */
+
+:root {
+  /* Colors */
+  --clr-white: #ffffff;
+  --clr-black: #000000;
+  
+  --clr-gray-50: #f9fafb;
+  --clr-gray-100: #f3f4f6;
+  --clr-gray-200: #e5e7eb;
+  --clr-gray-300: #d1d5db;
+  --clr-gray-400: #9ca3af;
+  --clr-gray-500: #6b7280;
+  --clr-gray-600: #4b5563;
+  --clr-gray-700: #374151;
+  --clr-gray-800: #1f2937;
+  --clr-gray-900: #111827;
+  
+  --clr-blue-400: #60a5fa;
+  --clr-blue-600: #2563eb;
+  
+  --clr-red-500: #ef4444;
+  
+  /* Neumorphism & Glassmorphism (Ref: hype4 / neumorphism.io) */
+  --bg-app: rgba(255, 255, 255, 0.45); /* Glassmorphism background */
+  --bg-card: rgba(255, 255, 255, 0.45); 
+  
+  --clr-primary: #124F2B; 
+  --clr-primary-light: #2F8F5B; 
+  --clr-primary-hover: #eaf5ef; 
+  
+  /* Hype4 Glassmorphism Shadow for Main Container */
+  --shadow-glass: 0 8px 32px 0 rgba(31, 38, 135, 0.15);
+  
+  /* Neumorphism.io Shadows for Buttons */
+  --shadow-neu-extruded: 5px 5px 10px rgba(163, 177, 198, 0.4), -5px -5px 10px rgba(255, 255, 255, 0.9);
+  --shadow-neu-small: 3px 3px 6px rgba(163, 177, 198, 0.4), -3px -3px 6px rgba(255, 255, 255, 0.9);
+  --shadow-neu-inset: inset 3px 3px 6px rgba(163, 177, 198, 0.4), inset -3px -3px 6px rgba(255, 255, 255, 0.9);
+  
+  --bg-glass-hover: rgba(255, 255, 255, 0.6);
+  --bg-glass-active: rgba(255, 255, 255, 0.4);
+  --bg-glass-dropdown: rgba(255, 255, 255, 0.85);
+  
+  /* Hype4 Glass Border */
+  --border-glass: 1px solid rgba(255, 255, 255, 0.4);
+  
+  /* Typography */
+  --font-family-base: 'Inter', system-ui, Avenir, Helvetica, Arial, sans-serif;
+  --font-size-xs: 0.75rem; /* 12px */
+  --font-size-sm: 0.8125rem; /* 13px */
+  --font-size-base: 0.9375rem; /* 15px */
+  
+  /* Spacing */
+  --space-1: 0.25rem; /* 4px */
+  --space-2: 0.5rem; /* 8px */
+  --space-3: 0.75rem; /* 12px */
+  --space-4: 1rem; /* 16px */
+  --space-5: 1.25rem; /* 20px */
+}
+
+/* Base Styles */
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  background: transparent !important;
+  background-color: transparent !important;
+  user-select: none;
+  font-family: var(--font-family-base);
+  overflow: hidden;
+}
+
+/* Modern Minimalist Scrollbar */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.15);
+  border-radius: 10px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.3);
+}
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, 0.15) transparent;
+}
