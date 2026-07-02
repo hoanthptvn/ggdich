@@ -53,6 +53,7 @@ describe('MODULE 3 - Edit Tab', () => {
     useTranslationStore.setState({
       sourceText: 'Hello',
       translatedText: 'Xin chào',
+      activeSide: null,
     });
   });
 

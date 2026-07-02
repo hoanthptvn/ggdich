@@ -14,10 +14,10 @@ export class TranslationRouter {
        return { provider: 'gemini', model: 'gemini-1.5-flash' };
     }
 
-    // Based on text length
+    // All text goes through Gemini (Google Free API is unreliable/blocked)
     if (charCount < 300) {
-      return { provider: 'google', model: 'google' };
-    } else if (charCount >= 300 && charCount <= 1500) {
+      return { provider: 'gemini', model: 'gemini-3.1-flash-lite' };
+    } else if (charCount <= 1500) {
       return { provider: 'gemini', model: 'gemini-3.1-flash-lite' };
     } else {
       return { provider: 'gemini', model: 'gemini-2.5-flash' };

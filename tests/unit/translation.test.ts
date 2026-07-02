@@ -24,22 +24,22 @@ describe('TranslationRouter', () => {
   });
 
   describe('Text-length routing', () => {
-    it('TC-ROUTER-001: Empty text → Google', () => {
+    it('TC-ROUTER-001: Empty text → Gemini Flash Lite', () => {
       const r = router.route('');
-      expect(r.provider).toBe('google');
-      expect(r.model).toBe('google');
+      expect(r.provider).toBe('gemini');
+      expect(r.model).toBe('gemini-3.1-flash-lite');
     });
 
-    it('TC-ROUTER-002: Short text (<300 chars) → Google', () => {
+    it('TC-ROUTER-002: Short text (<300 chars) → Gemini Flash Lite', () => {
       const r = router.route('Hello world');
-      expect(r.provider).toBe('google');
-      expect(r.model).toBe('google');
+      expect(r.provider).toBe('gemini');
+      expect(r.model).toBe('gemini-3.1-flash-lite');
     });
 
-    it('TC-ROUTER-003: Exactly 299 chars → Google', () => {
+    it('TC-ROUTER-003: Exactly 299 chars → Gemini Flash Lite', () => {
       const r = router.route('A'.repeat(299));
-      expect(r.provider).toBe('google');
-      expect(r.model).toBe('google');
+      expect(r.provider).toBe('gemini');
+      expect(r.model).toBe('gemini-3.1-flash-lite');
     });
 
     it('TC-ROUTER-004: Exactly 300 chars → Gemini Flash Lite', () => {
@@ -74,9 +74,9 @@ describe('TranslationRouter', () => {
       expect(r.model).toBe('gemini-1.5-flash');
     });
 
-    it('TC-ROUTER-009: Whitespace-only text treated as 0 chars → Google', () => {
+    it('TC-ROUTER-009: Whitespace-only text treated as 0 chars → Gemini', () => {
       const r = router.route('   ');
-      expect(r.provider).toBe('google');
+      expect(r.provider).toBe('gemini');
     });
   });
 });

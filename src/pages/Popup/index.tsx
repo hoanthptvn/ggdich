@@ -94,16 +94,18 @@ export default function Popup() {
 
   // Sync sourceText to localInput when it changes
   useEffect(() => {
-    setLocalInput(sourceText);
+    if (activeSide !== 'left') {
+      setLocalInput(sourceText);
+    }
     setIsInteracting(false); // Reset interacting state on new translation
-  }, [sourceText]);
+  }, [sourceText, activeSide]);
 
   // Sync translatedText to localOutput when it changes
   useEffect(() => {
-    if (activeTab === 'translate') {
+    if (activeSide !== 'right') {
       setLocalOutput(translatedText);
     }
-  }, [translatedText, activeTab]);
+  }, [translatedText, activeSide]);
 
   // Handle image translation switch to edit mode
   useEffect(() => {
