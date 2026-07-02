@@ -1,4 +1,4 @@
-import { app, session, Tray, Menu, globalShortcut } from 'electron';
+import { app, session, Tray, Menu, globalShortcut, ipcMain } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setGlobalDispatcher, Agent } from 'undici';
@@ -16,6 +16,7 @@ import { mouseHookManager } from './managers/MouseHookManager';
 import { clipboardManager } from './managers/ClipboardManager';
 import { registerWindowIpc } from './ipc/window.ipc';
 import { registerTranslationIpc } from './ipc/translation.ipc';
+import { translationEngine } from './services/TranslationEngine';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -82,13 +83,27 @@ if (!gotTheLock) {
   registerWindowIpc();
   registerTranslationIpc();
 
+  // 2.5 Warm-up Translation Engine
+  translationEngine.translateText('Hello', 'en', 'vi').catch(() => {});
+
   // 3. Khởi tạo UI Window
   windowManager.createWindow(preloadPath, distPath, viteDevServerUrl);
-  windowManager.createMiniPopupWin(preloadPath, distPath, viteDevServerUrl);
+
+  // Hiển thị app ở giữa màn hình ngay khi khởi động
+  setTimeout(() => {
+    windowManager.sendToMain('prepare-edit-mode');
+  }, 1000);
 
   // Xử lý xung đột Phím tắt
   const shortcutRegistered = globalShortcut.register('CommandOrControl+Alt+X', () => {
     windowManager.startSnipping(preloadPath, distPath, viteDevServerUrl);
+  });
+
+  ipcMain.on('start-snip-from-ui', () => {
+    windowManager.hide();
+    setTimeout(() => {
+      windowManager.startSnipping(preloadPath, distPath, viteDevServerUrl);
+    }, 150);
   });
   
   if (!shortcutRegistered) {
@@ -98,14 +113,9 @@ if (!gotTheLock) {
     }, 3000);
   }
 
-  // 3. Khởi tạo Mouse Hook & Hotkeys (tự động dịch bôi đen & phím tắt)
-  mouseHookManager.setOnTextSelected((text) => {
-    windowManager.showMiniPopup(text);
-  });
-
+  // Khởi tạo Mouse Hook (tự động dịch bôi đen & phím tắt)
   mouseHookManager.setOnDirectTranslate((text) => {
-    windowManager.hideMiniPopup();
-    windowManager.showAtCursor();
+    windowManager.showCenter();
     windowManager.sendToMain('translation-request', text);
   });
 
@@ -115,7 +125,7 @@ if (!gotTheLock) {
       if (win.isVisible()) {
         windowManager.hide();
       } else {
-        windowManager.showAtCursor();
+        windowManager.showCenter();
         const textToTranslate = clipboardManager.readText();
         if (textToTranslate && textToTranslate.trim().length > 0) {
           windowManager.sendToMain('translation-request', textToTranslate);

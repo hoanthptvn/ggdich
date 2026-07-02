@@ -1,19 +1,21 @@
 import { ipcMain } from 'electron';
-import { translationService } from '../services/TranslationService';
+import { translationEngine } from '../services/TranslationEngine';
 import { TranslationRequest, TranslationImageRequest } from '../../shared/types';
 
 export function registerTranslationIpc() {
   ipcMain.on('translate-text', (e, request: TranslationRequest) => {
-    translationService.handleTranslateText(
+    // When triggered from UI (e.g. hitting Enter or changing language), we add a debounce of 300ms
+    translationEngine.translateText(
       request.text, 
       request.sourceLang, 
       request.targetLang, 
+      300, 
       request.model
     );
   });
 
   ipcMain.on('translate-image', (e, request: TranslationImageRequest) => {
-    translationService.handleTranslateImage(
+    translationEngine.translateImage(
       request.base64Img,
       request.sourceLang,
       request.targetLang,
@@ -22,7 +24,11 @@ export function registerTranslationIpc() {
   });
 
   ipcMain.on('clear-translation-cache', () => {
-    translationService.clearCache();
+    translationEngine.clearCache();
+  });
+
+  ipcMain.on('sync-config', (e, config: { sourceLang?: string, targetLang?: string }) => {
+    translationEngine.updateConfig(config.sourceLang || '', config.targetLang || '');
   });
 
   // Placeholder for Snipping OCR feature

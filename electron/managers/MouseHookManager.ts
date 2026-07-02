@@ -1,4 +1,4 @@
-import { screen, BrowserWindow, Notification } from 'electron';
+import { screen, BrowserWindow, Notification, clipboard } from 'electron';
 import { createRequire } from 'node:module';
 import { clipboardManager } from './ClipboardManager';
 import { windowManager } from './WindowManager';
@@ -132,22 +132,27 @@ export class MouseHookManager {
 
     uIOhook.on('mousedown', (e: any) => {
       if (e.button === 1) { // Left click
+        const cursor = screen.getCursorScreenPoint();
+        
+        // Nếu click bắt đầu từ bên trong app, ta không coi đây là thao tác bôi đen ngoài màn hình
+        if (windowManager.isPointInsideWindow(cursor.x, cursor.y)) {
+          this.isDragging = false;
+          return;
+        }
+
+        // Ẩn app nếu click ra ngoài (mô phỏng hành vi blur bị mất do focusable=false)
+        if (windowManager.win && windowManager.win.isVisible() && !windowManager.isPinned) {
+          windowManager.win.webContents.send('do-fade-out');
+          setTimeout(() => {
+            if (!windowManager.isPinned) {
+              windowManager.hide();
+            }
+          }, 300);
+        }
+
         this.startX = e.x;
         this.startY = e.y;
         this.isDragging = true;
-        
-        // Ẩn mini popup nếu đang hiện VÀ không click vào trong popup
-        if (windowManager.miniPopupWin && windowManager.miniPopupWin.isVisible()) {
-          const cursor = screen.getCursorScreenPoint();
-          const bounds = windowManager.miniPopupWin.getBounds();
-          
-          const isInside = cursor.x >= bounds.x && cursor.x <= bounds.x + bounds.width &&
-                           cursor.y >= bounds.y && cursor.y <= bounds.y + bounds.height;
-                           
-          if (!isInside) {
-            windowManager.hideMiniPopup();
-          }
-        }
       }
     });
 
@@ -157,6 +162,12 @@ export class MouseHookManager {
         
         // Bỏ qua nếu Snipping Tool đang bật
         if (windowManager.snipWin && windowManager.snipWin.isVisible()) {
+          return;
+        }
+
+        // Bỏ qua nếu người dùng đang bôi đen chữ BÊN TRONG cửa sổ dịch của app
+        const cursor = screen.getCursorScreenPoint();
+        if (windowManager.isPointInsideWindow(cursor.x, cursor.y)) {
           return;
         }
 
@@ -177,13 +188,9 @@ export class MouseHookManager {
         }
 
         if (distance > 10 || isDoubleClick) {
-          // Người dùng đã bôi đen
+          // Người dùng đã bôi đen ngoài app, dịch luôn
           this.userManuallyCopied = false; // Reset flag
-          if (this.isQuickTranslateEnabled) {
-            this.triggerTranslationFlow(); // Dịch ngay lập tức, bỏ qua popup nhỏ
-          } else {
-            this.triggerMiniPopupFromSelection(); // Hiện popup nhỏ (2 nút)
-          }
+          this.triggerTranslationFlow();
         }
       }
     });
@@ -198,23 +205,23 @@ export class MouseHookManager {
   public safePaste() {
     this.isSimulating = true;
     setTimeout(() => {
-      // Nhả các phím modifier ảo để tránh kẹt phím
+      // Force release all modifiers before pasting
       if (this.isCtrlDown) uIOhook.keyToggle(UiohookKey.Ctrl, 'up');
       if (this.isAltDown) uIOhook.keyToggle(UiohookKey.Alt, 'up');
       if (this.isShiftDown) uIOhook.keyToggle(UiohookKey.Shift, 'up');
       
+      // Use the proven atomic keyTap from uiohook-napi
       uIOhook.keyTap(UiohookKey.V, [UiohookKey.Ctrl]);
       
       setTimeout(() => {
         this.isSimulating = false;
-      }, 100);
-    }, 100);
+      }, 150);
+    }, 50);
   }
 
   private isAppFocused(): boolean {
-    const isMainVisible = windowManager.win && windowManager.win.isVisible();
-    const isMiniVisible = windowManager.miniPopupWin && windowManager.miniPopupWin.isVisible();
-    return isMainVisible || isMiniVisible;
+    const win = windowManager.win;
+    return !!(win && win.isFocused());
   }
 
   private triggerTranslationFlow() {
@@ -255,14 +262,21 @@ export class MouseHookManager {
           }
           
           if (!newClipboardText || newClipboardText.trim() === '') {
-            if (Notification.isSupported()) {
-              new Notification({
-                title: 'Trợ lý dịch thuật',
-                body: 'Không thể copy chữ, vui lòng dùng Quét màn hình (Ctrl+Alt+X)',
-                silent: true
-              }).show();
-            }
             return;
+          }
+
+          // Trigger API immediately from Main Process
+          import('../services/TranslationEngine').then(({ translationEngine }) => {
+             translationEngine.translateText(
+               newClipboardText, 
+               translationEngine.currentSourceLang, 
+               translationEngine.currentTargetLang, 
+               0
+             );
+          });
+          
+          if (this.onTextSelectedCallback) {
+            this.onTextSelectedCallback(newClipboardText);
           }
           
           const cleanText = this.sanitizeText(newClipboardText);
@@ -304,60 +318,7 @@ export class MouseHookManager {
     return next;
   }
 
-  private triggerMiniPopupFromSelection() {
-    if (this.isAppFocused()) return;
-    
-    if (this.selectionTimeout) clearTimeout(this.selectionTimeout);
-    
-    this.selectionTimeout = setTimeout(() => {
-      this.enqueue(async () => {
-        // Backup current clipboard to avoid overwriting user's copied files/passwords
-        clipboardManager.backup();
-        clipboardManager.clear();
-
-        try {
-          this.isSimulating = true;
-          // Force release Alt before copying so OS doesn't see Ctrl+Alt+C
-          if (this.isAltDown) {
-            uIOhook.keyToggle(UiohookKey.Alt, 'up');
-          }
-          this.lastSimulatedCopyTime = Date.now();
-          uIOhook.keyTap(UiohookKey.C, [UiohookKey.Ctrl]);
-        } finally {
-          this.isSimulating = false;
-          // Sửa lỗi kẹt phím Ctrl: Bắt buộc nhả phím Ctrl ra sau khi giả lập bấm
-          // Nếu không nhả, máy tính sẽ bị kẹt phím Ctrl khiến trình duyệt bị zoom hoặc click link mở tab mới!
-          uIOhook.keyToggle(UiohookKey.Ctrl, 'up');
-        }
-
-        // Chờ OS xử lý copy
-        await delay(250); // Tăng delay lên 250ms để đảm bảo copy xong
-
-        const newText = clipboardManager.readText();
-        
-        // Khôi phục ngay lập tức để không làm mất clipboard cũ của người dùng
-        if (!this.userManuallyCopied) {
-          clipboardManager.restore();
-        } else {
-          console.log('[MouseHook] User manually copied, skipped clipboard restore');
-        }
-        
-        if (!newText || newText === '') {
-          return; // Do nothing
-        }
-
-        const cleanText = this.sanitizeText(newText);
-        if (!cleanText) return;
-        
-        console.log('[MouseHook] triggerMiniPopupFromSelection, read text length:', cleanText.length);
-
-        // Có text được bôi đen -> Hiện mini popup
-        if (windowManager.miniPopupWin) {
-          windowManager.showMiniPopup(cleanText, this.selectionMaxX, this.selectionMaxY);
-        }
-      });
-    }, 150); // 150ms debounce
-  }
+  // Removed triggerMiniPopupFromSelection
 
   private sanitizeText(rawText: string): string {
     if (!rawText) return '';

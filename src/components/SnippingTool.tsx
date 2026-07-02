@@ -3,7 +3,6 @@ import { useState, useEffect, useRef } from 'react';
 export default function SnippingTool() {
   const [image, setImage] = useState<string | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
-  const [hasDrawn, setHasDrawn] = useState(false);
   const [startPos, setStartPos] = useState({ x: 0, y: 0 });
   const [currentPos, setCurrentPos] = useState({ x: 0, y: 0 });
   const imageRef = useRef<HTMLImageElement>(null);
@@ -96,13 +95,7 @@ export default function SnippingTool() {
   }
 
   const handleMouseDown = (e: React.MouseEvent) => {
-    // Nếu click ra ngoài khi đã vẽ xong, hủy bỏ
-    if (hasDrawn) {
-      (window as any).ipcRenderer.send('snip-result', null);
-      return;
-    }
     setIsDrawing(true);
-    setHasDrawn(false);
     setStartPos({ x: e.clientX, y: e.clientY });
     setCurrentPos({ x: e.clientX, y: e.clientY });
   };
@@ -116,6 +109,8 @@ export default function SnippingTool() {
     if (!isDrawing) return;
     setIsDrawing(false);
 
+    const x = Math.min(startPos.x, currentPos.x);
+    const y = Math.min(startPos.y, currentPos.y);
     const width = Math.abs(currentPos.x - startPos.x);
     const height = Math.abs(currentPos.y - startPos.y);
 
@@ -125,18 +120,6 @@ export default function SnippingTool() {
       return;
     }
     
-    // Thay vì gửi ảnh đi ngay, ta chuyển sang trạng thái đã vẽ xong để hiện Toolbar
-    setHasDrawn(true);
-  };
-
-  const handleTranslate = (e: React.MouseEvent) => {
-    e.stopPropagation(); // Ngăn sự kiện click ra ngoài
-    
-    const x = Math.min(startPos.x, currentPos.x);
-    const y = Math.min(startPos.y, currentPos.y);
-    const width = Math.abs(currentPos.x - startPos.x);
-    const height = Math.abs(currentPos.y - startPos.y);
-
     // Dùng Canvas cắt ảnh theo đúng tọa độ (Crop)
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -156,11 +139,6 @@ export default function SnippingTool() {
       const croppedBase64 = canvas.toDataURL('image/png');
       (window as any).ipcRenderer.send('snip-result', croppedBase64);
     }
-  };
-  
-  const handleCancel = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    (window as any).ipcRenderer.send('snip-result', null);
   };
 
   const x = Math.min(startPos.x, currentPos.x);
@@ -184,7 +162,7 @@ export default function SnippingTool() {
         className="c-snipping__image" 
       />
       
-      {!isDrawing && !hasDrawn ? (
+      {!isDrawing ? (
         /* Lớp nền tối mờ khi chưa vẽ */
         <div className="c-snipping__overlay"></div>
       ) : (
@@ -209,37 +187,6 @@ export default function SnippingTool() {
               <div className="c-snipping__handle c-snipping__handle--tr"></div>
               <div className="c-snipping__handle c-snipping__handle--bl"></div>
               <div className="c-snipping__handle c-snipping__handle--br"></div>
-
-              {hasDrawn && (
-                <div 
-                  className="c-snipping__toolbar"
-                  style={{
-                    // Dùng top: 100% để luôn nằm dưới viền chọn.
-                    // Nếu quá sát viền dưới màn hình (< 50px), thì đẩy vào bên trong viền chọn (bottom: 5px)
-                    top: (y + height) > window.innerHeight - 50 ? 'auto' : 'calc(100% + 5px)',
-                    bottom: (y + height) > window.innerHeight - 50 ? '5px' : 'auto',
-                    right: (x + width) > window.innerWidth - 80 ? '5px' : '0px'
-                  }}
-                  onMouseDown={(e) => e.stopPropagation()}
-                >
-                  <button className="c-snipping__btn" onMouseDown={handleCancel} title="Hủy (Escape)">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <line x1="18" y1="6" x2="6" y2="18"></line>
-                      <line x1="6" y1="6" x2="18" y2="18"></line>
-                    </svg>
-                  </button>
-                  <button className="c-snipping__btn c-snipping__btn--translate" onMouseDown={handleTranslate} title="Dịch văn bản">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="m5 8 6 6"/>
-                      <path d="m4 14 6-6 2-3"/>
-                      <path d="M2 5h12"/>
-                      <path d="M7 2h1"/>
-                      <path d="m22 22-5-10-5 10"/>
-                      <path d="M14 18h6"/>
-                    </svg>
-                  </button>
-                </div>
-              )}
             </div>
           </>
         )

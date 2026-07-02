@@ -44,15 +44,24 @@ export class GeminiTranslator implements ITranslationProvider {
   public async *translateStream(text: string, sl: string, tl: string, modelType: string, signal?: AbortSignal): AsyncGenerator<string, void, unknown> {
     const apiKey = this.getApiKey();
     if (!apiKey) {
-      yield 'Lỗi: Chưa cấu hình VITE_GEMINI_API_KEY trong file .env.';
-      return;
+      throw new Error('Chưa cấu hình VITE_GEMINI_API_KEY trong file .env.');
     }
 
     const genAI = new GoogleGenerativeAI(apiKey);
     
     try {
       const model = genAI.getGenerativeModel({ model: modelType });
-      const prompt = `Bạn là một chuyên gia dịch thuật. Dịch văn bản sau từ ngôn ngữ [${sl === 'auto' ? 'bất kỳ' : sl}] sang ngôn ngữ [${tl}]. Chỉ trả về kết quả dịch chính xác, không giải thích gì thêm:\n\n${text}`;
+      const prompt = `You are a highly accurate translation engine. Translate the following text from [${sl === 'auto' ? 'auto-detect' : sl}] to [${tl}].
+CRITICAL RULES:
+1. The input may contain MIXED LANGUAGES (e.g., Japanese, English, Vietnamese). You MUST translate EVERY SINGLE SENTENCE to [${tl}], regardless of its original language. Do not skip any line. Do not leave English or Japanese untranslated unless it is a name or code.
+2. Preserve all formatting, including markdown, HTML tags, and line breaks.
+3. DO NOT translate URLs, emails, code blocks, or numbers. Keep them exactly as they are.
+4. Preserve all emojis and special characters (【】「」『』（）《》).
+5. Preserve Half-width and Full-width variations.
+6. Provide ONLY the final translated text. No conversational text, no explanations, no quotes around the output.
+
+Text to translate:
+${text}`;
       
       const result = await Promise.race([
         model.generateContentStream(prompt),
@@ -82,7 +91,11 @@ export class GeminiTranslator implements ITranslationProvider {
     
     try {
       const model = genAI.getGenerativeModel({ model: modelType });
-      const prompt = `Bạn là một chuyên gia nhận diện hình ảnh (OCR) và dịch thuật. Hãy đọc chữ xuất hiện trong hình ảnh này và dịch toàn bộ nội dung sang ngôn ngữ [${tl}]. Nếu ảnh không có chữ, trả lời "Không tìm thấy văn bản nào". Chỉ xuất kết quả đã dịch hoặc chữ gốc nếu đã cùng ngôn ngữ, tuyệt đối không giải thích dài dòng.`;
+      const prompt = `You are an expert OCR and translation engine. Read the text in this image and translate it to [${tl}].
+CRITICAL RULES:
+1. If there is no text in the image, output EXACTLY "Không tìm thấy văn bản nào".
+2. Preserve original formatting, numbers, emails, and URLs.
+3. Provide ONLY the final translated text, absolutely no explanations or conversational text.`;
       
       const mimeTypeMatch = base64Image.match(/data:([a-zA-Z0-9]+\/[a-zA-Z0-9-.+]+).*,.*/);
       const mimeType = mimeTypeMatch ? mimeTypeMatch[1] : 'image/png';

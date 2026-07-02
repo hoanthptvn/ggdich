@@ -1,143 +1,204 @@
-import { useState, useEffect } from 'react';
-import { MoveDiagonal } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
 import gsap from 'gsap';
-import { useTranslation } from '../../hooks/useTranslation';
-import { usePopupWindow } from './hooks/usePopupWindow';
+import { useTranslationIPC } from '../../hooks/useTranslationIPC';
+import { useTranslationStore } from '../../store/translationStore';
 
 // Encapsulated Components
 import PopupHeader from './components/PopupHeader';
 import TranslationArea from './components/TranslationArea';
 import PopupFooter from './components/PopupFooter';
-import PopupSidebar from './components/PopupSidebar';
-import DencodeArea from './components/DencodeArea';
 
 export default function Popup() {
   const [activeTab, setActiveTab] = useState('translate');
-  const [isSplitMode, setIsSplitMode] = useState(true);
   const [localInput, setLocalInput] = useState('');
   const [localOutput, setLocalOutput] = useState('');
-  const [isPinned, setIsPinned] = useState(false);
+  const [isInteracting, setIsInteracting] = useState(false);
   const [isFadingOut, setIsFadingOut] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const translatorRef = useRef<HTMLDivElement>(null);
+  const centerDivRef = useRef<HTMLDivElement>(null);
+  const rightDivRef = useRef<HTMLDivElement>(null);
+  const leftTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const rightTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const [windowState, setWindowState] = useState('CENTER');
+  
+  const isMaximized = windowState === 'EXPANDED';
+  const isSplitMode = activeTab === 'edit';
 
-  // 1. Translation State & Logic
+
+  // Attach IPC listeners to sync Main process events into Zustand
+  useTranslationIPC();
+
   const {
     sourceText,
     setSourceText,
     translatedText,
     setTranslatedText,
     isTranslating,
-    sourceLang,
-    setSourceLang,
-    targetLang,
-    setTargetLang,
-    selectedModel,
-    setSelectedModel,
-    handleSwap,
     isImageTranslation,
-    detectedSourceLang,
+    setIsImageTranslation,
     activeSide,
     setActiveSide,
-    triggerTranslation
-  } = useTranslation();
+    triggerTranslation,
+    sourceLang,
+    targetLang,
+    detectedSourceLang,
+    systemError
+  } = useTranslationStore();
 
-  // 2. Window & Animation State (GSAP encapsulated)
-  const {
-    isMaximized,
-    containerRef,
-    translatorRef,
-    centerDivRef,
-    rightDivRef,
-    handleHide: originalHandleHide,
-    toggleMaximize
-  } = usePopupWindow();
+  const toggleMaximize = () => {
+    const w = window as any;
+    if (w.ipcRenderer) {
+      w.ipcRenderer.send('maximize-window');
+    }
+  };
 
   const handleHide = () => {
     setIsFadingOut(true);
     setTimeout(() => {
       setIsFadingOut(false);
-      originalHandleHide();
-      setTimeout(() => setIsSplitMode(false), 250); // Bỏ edit sau khi animation tắt hẳn
+      const w = window as any;
+      if (w.ipcRenderer) w.ipcRenderer.send('hide-window');
+      setTimeout(() => setActiveTab('translate'), 250); 
     }, 350);
   };
 
-  const togglePin = () => {
-    const newPinned = !isPinned;
-    setIsPinned(newPinned);
+  // Quản lý trạng thái Focusable của Window tùy theo Tab (Option B Architecture)
+  useEffect(() => {
     const w = window as any;
     if (w.ipcRenderer) {
-      w.ipcRenderer.send('toggle-pin', newPinned);
-    }
-  };
-
-  // Bỏ edit sau khi cửa sổ bị ẩn (đợi animation)
-  useEffect(() => {
-    const onBlur = () => {
-      if (!isPinned) {
-        setTimeout(() => setIsSplitMode(false), 250);
+      if (activeTab === 'translate' && !isInteracting) {
+        w.ipcRenderer.send('set-focusable', false);
+      } else {
+        w.ipcRenderer.send('set-focusable', true);
       }
-    };
-    window.addEventListener('blur', onBlur);
-    return () => window.removeEventListener('blur', onBlur);
-  }, [isPinned]);
+    }
+  }, [activeTab, isInteracting]);
 
-  // Đảm bảo activeSide luôn là 'left' khi ở chế độ 1 màn hình
+  // GSAP animations for window state changes
   useEffect(() => {
-    if (!isSplitMode) {
-      setActiveSide('left');
+    if (!translatorRef.current) return;
+
+    if (windowState === 'EXPANDED') {
+      gsap.fromTo(translatorRef.current, 
+        { scale: 0.95, opacity: 0.5 }, 
+        { scale: 1, opacity: 1, duration: 0.3, ease: 'power3.out' }
+      );
+    } else if (windowState === 'CENTER' || windowState === 'CURSOR') {
+      gsap.fromTo(translatorRef.current, 
+        { scale: 0.95, opacity: 0 }, 
+        { scale: 1, opacity: 1, duration: 0.2, ease: 'power2.out' }
+      );
     }
-    
-    // Smooth GSAP animation for mode switching (Replaces CSS transition)
-    if (translatorRef.current && !isMaximized) {
-      gsap.to(translatorRef.current, {
-        width: isSplitMode ? 800 : 600,
-        marginLeft: isSplitMode ? -400 : -300,
-        duration: 0.4,
-        ease: 'power3.inOut'
-      });
-    }
-  }, [isSplitMode, setActiveSide, isMaximized]);
+  }, [windowState]);
 
   // Sync sourceText to localInput when it changes
   useEffect(() => {
     setLocalInput(sourceText);
+    setIsInteracting(false); // Reset interacting state on new translation
   }, [sourceText]);
 
   // Sync translatedText to localOutput when it changes
   useEffect(() => {
-    setLocalOutput(translatedText);
-  }, [translatedText]);
+    if (activeTab === 'translate') {
+      setLocalOutput(translatedText);
+    }
+  }, [translatedText, activeTab]);
+
+  // Handle image translation switch to edit mode
+  useEffect(() => {
+    if (activeTab === 'edit' && isImageTranslation && !isTranslating) {
+      setSourceText(translatedText);
+      setIsImageTranslation(false);
+    }
+  }, [activeTab, isImageTranslation, isTranslating, translatedText, setSourceText, setIsImageTranslation]);
 
   // Debounce typing from localInput -> sourceText (Left side)
   useEffect(() => {
     if (!isSplitMode || activeSide !== 'left') return;
     const timer = setTimeout(() => {
       if (localInput !== sourceText) {
+        useTranslationStore.getState().setIsImageTranslation(false);
         setSourceText(localInput);
         triggerTranslation();
       }
     }, 800);
     return () => clearTimeout(timer);
-  }, [localInput, isSplitMode, activeSide, sourceText, triggerTranslation]);
+  }, [localInput, isSplitMode, activeSide, sourceText, triggerTranslation, setSourceText]);
 
-  // Turn off Edit mode when a translation is requested via highlight/image
+  // Debounce typing from localOutput -> translatedText (Right side)
+  useEffect(() => {
+    if (!isSplitMode || activeSide !== 'right') return;
+    const timer = setTimeout(() => {
+      if (localOutput !== translatedText) {
+        useTranslationStore.getState().setIsImageTranslation(false);
+        setTranslatedText(localOutput);
+        triggerTranslation();
+      }
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [localOutput, isSplitMode, activeSide, translatedText, triggerTranslation, setTranslatedText]);
+
+  // Synchronized proportional scrolling handlers for Edit tab
+  const handleLeftScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
+    if (!rightTextareaRef.current) return;
+    const source = e.currentTarget;
+    const target = rightTextareaRef.current;
+    
+    const sourceMaxScroll = source.scrollHeight - source.clientHeight;
+    const targetMaxScroll = target.scrollHeight - target.clientHeight;
+    
+    if (sourceMaxScroll > 0) {
+      const percentage = source.scrollTop / sourceMaxScroll;
+      const targetScroll = percentage * targetMaxScroll;
+      
+      if (Math.abs(target.scrollTop - targetScroll) > 2) {
+        target.scrollTop = targetScroll;
+      }
+    }
+  };
+
+  const handleRightScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
+    if (!leftTextareaRef.current) return;
+    const source = e.currentTarget;
+    const target = leftTextareaRef.current;
+    
+    const sourceMaxScroll = source.scrollHeight - source.clientHeight;
+    const targetMaxScroll = target.scrollHeight - target.clientHeight;
+    
+    if (sourceMaxScroll > 0) {
+      const percentage = source.scrollTop / sourceMaxScroll;
+      const targetScroll = percentage * targetMaxScroll;
+      
+      if (Math.abs(target.scrollTop - targetScroll) > 2) {
+        target.scrollTop = targetScroll;
+      }
+    }
+  };
+
   useEffect(() => {
     const w = window as any;
     if (w.ipcRenderer) {
-      const handleRequest = () => setIsSplitMode(false);
+      w.ipcRenderer.send('sync-config', { sourceLang, targetLang });
+      
+      const handleRequest = () => {
+        setActiveTab('translate');
+      };
       const handlePrepareEdit = () => {
-        setIsSplitMode(true);
+        setActiveTab('edit');
         setActiveSide('left');
         setTimeout(() => {
           w.ipcRenderer.send('edit-mode-ready');
         }, 30);
       };
-
       const handleFadeOut = () => {
         handleHide();
       };
-      
       const handleShortcutFailed = (_: any, message: string) => {
         alert('CẢNH BÁO: ' + message);
+      };
+      const handleWindowStateChanged = (_: any, state: string) => {
+        setWindowState(state);
       };
 
       w.ipcRenderer.on('translation-request', handleRequest);
@@ -145,6 +206,7 @@ export default function Popup() {
       w.ipcRenderer.on('prepare-edit-mode', handlePrepareEdit);
       w.ipcRenderer.on('do-fade-out', handleFadeOut);
       w.ipcRenderer.on('shortcut-failed', handleShortcutFailed);
+      w.ipcRenderer.on('window-state-changed', handleWindowStateChanged);
       
       return () => {
         w.ipcRenderer.off('translation-request', handleRequest);
@@ -152,133 +214,156 @@ export default function Popup() {
         w.ipcRenderer.off('prepare-edit-mode', handlePrepareEdit);
         w.ipcRenderer.off('do-fade-out', handleFadeOut);
         w.ipcRenderer.off('shortcut-failed', handleShortcutFailed);
+        w.ipcRenderer.off('window-state-changed', handleWindowStateChanged);
       };
     }
-  }, []);
-
-  // ResizeObserver to sync React popup size with Electron Window
-  useEffect(() => {
-    if (!translatorRef.current) return;
-    const w = window as any;
-    
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (let entry of entries) {
-        if (w.ipcRenderer && !isMaximized) {
-          w.ipcRenderer.send('resize-window', entry.contentRect.width, entry.contentRect.height);
-        }
-      }
-    });
-    
-    resizeObserver.observe(translatorRef.current);
-    
-    return () => {
-      resizeObserver.disconnect();
-    };
-  }, [isMaximized]);
-
-  // Debounce typing from localOutput -> translatedText (Right side)
-  useEffect(() => {
-    if (!isSplitMode || activeSide !== 'right') return;
-    const timer = setTimeout(() => {
-      if (localOutput !== translatedText) {
-        setTranslatedText(localOutput);
-        triggerTranslation();
-      }
-    }, 800);
-    return () => clearTimeout(timer);
-  }, [localOutput, isSplitMode, activeSide, translatedText, triggerTranslation]);
+  }, [setActiveSide]);
 
   return (
     <div
       ref={containerRef}
-      className="u-flex u-h-screen u-w-screen"
+      className="u-flex u-h-screen u-w-screen u-justify-center u-items-center"
       style={{ 
         padding: 0, position: 'fixed', top: 0, left: 0, pointerEvents: 'auto', background: 'transparent',
         opacity: isFadingOut ? 0 : 1, transition: 'opacity 0.3s ease-out'
       }}
       onClick={handleHide}
     >
+      {/* System Error Toast */}
+      {systemError && (
+        <div style={{
+          position: 'absolute',
+          top: '50%',
+          left: '50%',
+          transform: 'translate(-50%, -50%)',
+          background: 'var(--clr-red-soft, #fee2e2)',
+          color: 'var(--clr-red-dark, #b91c1c)',
+          padding: '8px 16px',
+          borderRadius: '20px',
+          fontSize: '12px',
+          fontWeight: 500,
+          boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)',
+          zIndex: 100,
+          whiteSpace: 'nowrap',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px'
+        }}>
+          <span style={{ fontSize: '14px' }}>⚠️</span>
+          {systemError}
+        </div>
+      )}
+
       <div
         ref={translatorRef}
         className={`c-translator u-flex u-flex-row ${isMaximized ? 'c-translator--maximized' : ''}`}
         onClick={(e) => e.stopPropagation()}
-        style={{ pointerEvents: 'auto', resize: isMaximized ? 'none' : 'both', overflow: 'hidden' }}
+        style={{ 
+          pointerEvents: 'auto', 
+          overflow: 'hidden', 
+          width: '100%', 
+          height: '100%', 
+          maxWidth: isMaximized ? '980px' : '650px',
+          maxHeight: isMaximized ? '550px' : '366px',
+          position: 'relative',
+          top: 'auto',
+          left: 'auto',
+          margin: 0,
+          borderRadius: '12px',
+          boxShadow: '0 10px 30px rgba(0,0,0,0.1)',
+          background: 'var(--clr-white)',
+          display: 'flex',
+          flexDirection: 'row'
+        }}
       >
-        <PopupSidebar activeTab={activeTab} setActiveTab={setActiveTab} />
-        
-        <div className="u-flex u-flex-col u-flex-1" style={{ minWidth: 0, position: 'relative' }}>
-          
-          {/* Header / Drag Handle & Window Controls (Shared across tabs) */}
+        <div className="u-flex-1 u-flex u-flex-col" style={{ overflow: 'hidden' }}>
           <PopupHeader
             activeTab={activeTab}
-            isSplitMode={isSplitMode}
+            setActiveTab={setActiveTab}
             isMaximized={isMaximized}
-            isPinned={isPinned}
-            sourceLang={sourceLang}
-            targetLang={targetLang}
-            detectedSourceLang={detectedSourceLang}
-            setSourceLang={setSourceLang}
-            setTargetLang={setTargetLang}
-            handleSwap={handleSwap}
             handleHide={handleHide}
             toggleMaximize={toggleMaximize}
-            togglePin={togglePin}
             centerDivRef={centerDivRef}
             rightDivRef={rightDivRef}
           />
-
+  
+          <div className="c-translator__content u-flex-1 u-flex u-flex-col" style={{ padding: '0', pointerEvents: 'auto', overflow: 'hidden' }}>
           {activeTab === 'translate' && (
-            <>
-              <div className="c-translator__content u-flex-1 u-flex u-flex-col" style={{ paddingTop: '0', pointerEvents: 'auto', cursor: 'text' }}>
-                <div className="u-flex u-flex-1 u-w-full" style={{ gap: '12px' }}>
-                  {/* Left Side: Input (Only visible in Split Mode) */}
-                  {isSplitMode && (
-                    <TranslationArea
-                      value={localInput}
-                      onChange={(e) => setLocalInput(e.target.value)}
-                      onFocus={() => setActiveSide('left')}
-                      placeholder="Type text to translate..."
-                      isTranslating={isTranslating}
-                      showSkeleton={activeSide === 'right'}
-                    />
-                  )}
-
-                  {/* Right Side: Translation Result */}
-                  <TranslationArea
-                    value={localOutput}
-                    onChange={(e) => setLocalOutput(e.target.value)}
-                    onFocus={() => {
-                      if (isSplitMode) setActiveSide('right');
-                    }}
-                    placeholder="Translation result will appear here..."
-                    isTranslating={isTranslating}
-                    showSkeleton={activeSide === 'left'}
-                  />
-                </div>
-              </div>
-
-              {/* Footer Toolbar */}
-              <PopupFooter
-                isSplitMode={isSplitMode}
-                setIsSplitMode={setIsSplitMode}
-                isImageTranslation={isImageTranslation}
-                translatedText={translatedText}
-                selectedModel={selectedModel}
-                setSelectedModel={setSelectedModel}
+            <div 
+              className="u-w-full u-flex-1 u-flex u-flex-col" 
+              style={{ padding: '0 16px' }}
+              onMouseDown={() => {
+                if (!isInteracting) setIsInteracting(true);
+              }}
+            >
+              <TranslationArea
+                className="u-w-full u-flex-1"
+                style={{ padding: '0' }}
+                value={localOutput}
+                onChange={(e) => setLocalOutput(e.target.value)}
+                onFocus={() => {}}
+                placeholder="Translation result will appear here..."
+                isTranslating={isTranslating}
+                showSkeleton={true}
+                skeletonLines={Math.max(3, Math.min(15, Math.ceil(sourceText.length / 50)))}
+                langCode={targetLang}
+                variant="plain"
+                readOnly={true}
               />
-            </>
+            </div>
           )}
 
-          {activeTab === 'dencode' && (
-            <DencodeArea value={localInput} onChange={setLocalInput} />
+          {activeTab === 'edit' && (
+            <div className="u-flex u-flex-1 u-w-full" style={{ background: 'var(--clr-white)' }}>
+              <TranslationArea
+                textareaRef={leftTextareaRef as any}
+                onScroll={handleLeftScroll}
+                style={{ padding: '0 16px' }}
+                value={localInput}
+                onChange={(e) => setLocalInput(e.target.value)}
+                onFocus={() => setActiveSide('left')}
+                placeholder="Type text to translate..."
+                isTranslating={isTranslating}
+                showSkeleton={activeSide === 'right'}
+                skeletonLines={Math.max(3, Math.min(15, Math.ceil(sourceText.length / 50)))}
+                langCode={sourceLang === 'auto' ? detectedSourceLang || 'en' : sourceLang}
+              />
+              <TranslationArea
+                textareaRef={rightTextareaRef as any}
+                onScroll={handleRightScroll}
+                style={{ padding: '0 5px 0 0' }}
+                value={localOutput}
+                onChange={(e) => setLocalOutput(e.target.value)}
+                onFocus={() => setActiveSide('right')}
+                placeholder="Translation result will appear here..."
+                isTranslating={isTranslating}
+                showSkeleton={activeSide === 'left'}
+                skeletonLines={Math.max(3, Math.min(15, Math.ceil(sourceText.length / 50)))}
+                langCode={targetLang}
+                variant="plain"
+              />
+            </div>
           )}
 
-          {/* Custom Visual Resize Icon */}
-        {!isMaximized && (
-          <div className="c-translator__resize-icon">
-            <MoveDiagonal size={14} strokeWidth={1.5} />
-          </div>
-        )}
+        </div>
+
+        <PopupFooter 
+          hideReplace={activeTab === 'edit'}
+          onReplace={() => {
+            const w = window as any;
+            const textToUse = activeTab === 'edit' ? localOutput : translatedText;
+            if (textToUse && w.ipcRenderer) {
+              w.ipcRenderer.send('do-replace-text', textToUse);
+            }
+          }}
+          onCopy={() => {
+            const w = window as any;
+            const textToUse = activeTab === 'edit' ? localOutput : translatedText;
+            if (textToUse && w.ipcRenderer) {
+              w.ipcRenderer.send('copy-text', textToUse);
+            }
+          }}
+        />
         </div>
       </div>
     </div>

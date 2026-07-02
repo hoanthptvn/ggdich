@@ -1,8 +1,7 @@
-import { ipcMain, BrowserWindow } from 'electron';
+import { app, ipcMain, BrowserWindow } from 'electron';
 import { windowManager } from '../managers/WindowManager';
 import { mouseHookManager } from '../managers/MouseHookManager';
 import { clipboardManager } from '../managers/ClipboardManager';
-import { uIOhook, UiohookKey } from 'uiohook-napi';
 
 export function registerWindowIpc() {
   ipcMain.on('hide-window', () => {
@@ -14,10 +13,12 @@ export function registerWindowIpc() {
   });
 
   ipcMain.on('edit-mode-ready', () => {
-    windowManager.showAtCursor();
+    windowManager.showCenter();
   });
 
   ipcMain.on('resize-window', (e, width, height) => {
+    // Legacy resize via ResizeObserver from React. 
+    // This may be removed later if we fully rely on Main process state.
     if (windowManager.win) {
       windowManager.win.setContentSize(Math.round(width), Math.round(height), true);
     }
@@ -29,43 +30,7 @@ export function registerWindowIpc() {
   });
 
   ipcMain.on('maximize-window', () => {
-    const win = windowManager.win;
-    if (win) {
-      // Ẩn tạm thời window để che giấu lỗi nháy đen (Flicker) của Windows 11 Acrylic khi bị thay đổi kích thước đột ngột
-      win.setOpacity(0);
-      
-      setTimeout(() => {
-        const { screen } = require('electron');
-        const display = screen.getDisplayMatching(win.getBounds());
-        
-        const bounds = win.getBounds();
-        const isCustomMaximized = bounds.width >= display.workArea.width * 0.9;
-        
-        if (isCustomMaximized) {
-          // Restore to previous bounds
-          if (previousBounds) {
-            win.setBounds(previousBounds);
-          } else {
-            win.setSize(600, 338);
-            win.center();
-          }
-        } else {
-          // Save bounds before maximizing
-          previousBounds = win.getBounds();
-          
-          // Custom Maximize (100% of screen work area)
-          const maxWidth = display.workArea.width;
-          const maxHeight = display.workArea.height;
-          
-          win.setBounds({ x: display.workArea.x, y: display.workArea.y, width: maxWidth, height: maxHeight });
-        }
-        
-        // Hiện lại window sau khi Windows đã vẽ xong lớp kính mờ ở kích thước mới
-        setTimeout(() => {
-          win.setOpacity(1);
-        }, 80);
-      }, 10);
-    }
+    windowManager.toggleSize();
   });
 
   ipcMain.on('quit-app', () => {
@@ -84,14 +49,28 @@ export function registerWindowIpc() {
     console.log('[window.ipc] do-replace-text received, length:', textToPaste?.length);
     mouseHookManager.cancelPendingTranslation();
     clipboardManager.writeText(textToPaste);
-    windowManager.hide();
-    console.log('[window.ipc] do-replace-text executed');
     
-    // Đợi 200ms để Chrome nhận lại Focus, sau đó gọi safePaste
-    console.log('[window.ipc] Executing safePaste (Ctrl+V)...');
-    setTimeout(() => {
+    if (windowManager.win?.isFocusable()) {
+      // Edit tab: The window stole OS focus. We MUST hide/blur it first so the target app regains focus.
+      console.log('[window.ipc] Window is focusable (Edit tab). Hiding first, then pasting...');
+      windowManager.win?.blur();
+      windowManager.hide();
+      setTimeout(() => {
+        mouseHookManager.safePaste();
+      }, 150);
+    } else {
+      // Translate tab: Window was never focusable, target app never lost focus. Paste instantly.
+      console.log('[window.ipc] Window is not focusable (Translate tab). Pasting instantly...');
       mouseHookManager.safePaste();
-    }, 200);
+      setTimeout(() => {
+        windowManager.hide();
+      }, 150);
+    }
+  });
+
+  ipcMain.on('set-focusable', (e, isFocusable: boolean) => {
+    console.log('[window.ipc] set-focusable received:', isFocusable);
+    windowManager.setFocusable(isFocusable);
   });
 
   ipcMain.on('copy-text', (e, textToCopy) => {
@@ -106,27 +85,17 @@ export function registerWindowIpc() {
     windowManager.closeSnipWin();
     
     if (croppedBase64) {
-      windowManager.showAtCursor();
+      windowManager.showCenter();
       windowManager.sendToMain('translation-request-image', croppedBase64);
     }
   });
 
-  ipcMain.on('close-mini-popup', () => {
-    windowManager.hideMiniPopup();
-  });
+  // Removed mini popup IPCs
 
-  ipcMain.on('translate-mini-popup', (e, text) => {
-    windowManager.hideMiniPopup();
-    if (text) {
-      windowManager.showAtCursor();
-      windowManager.sendToMain('translation-request', text);
-    }
-  });
-
-  ipcMain.handle('get-edge-tts', async (e, text: string, isVietnamese: boolean) => {
+  ipcMain.handle('get-edge-tts', async (e, text: string, langCode: string) => {
     try {
       const { edgeTtsManager } = await import('../managers/EdgeTtsManager');
-      return await edgeTtsManager.getAudioBase64(text, isVietnamese);
+      return await edgeTtsManager.getAudioBase64(text, langCode);
     } catch (error: any) {
       console.error('[window.ipc.ts] get-edge-tts failed:', error);
       throw error;
