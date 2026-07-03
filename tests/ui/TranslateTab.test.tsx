@@ -5,12 +5,24 @@ import { render, screen, act } from '@testing-library/react';
 import Popup from '../../src/pages/Popup/index';
 import { useTranslationStore } from '../../src/store/translationStore';
 import { vi } from 'vitest';
+import { TranslationSession } from '../../shared/types';
+
+const defaultSession: TranslationSession = {
+  id: '',
+  sourceText: '',
+  translatedText: '',
+  status: 'idle',
+  provider: null,
+  model: null,
+  createdAt: 0,
+  updatedAt: 0
+};
 
 beforeEach(() => {
-  useTranslationStore.setState({
-    sourceText: '',
-    translatedText: '',
-    isTranslating: false,
+  act(() => {
+    useTranslationStore.setState({
+      session: { ...defaultSession }
+    });
   });
 });
 
@@ -26,9 +38,10 @@ describe('MODULE 2 - Translate Tab', () => {
   });
 
   test('TT-002: Translate Hello -> Xin chào', () => {
-    useTranslationStore.setState({
-      sourceText: 'Hello',
-      translatedText: 'Xin chào',
+    act(() => {
+      useTranslationStore.setState({
+        session: { ...defaultSession, sourceText: 'Hello', translatedText: 'Xin chào' }
+      });
     });
     render(<Popup />);
     const textarea = document.querySelector('textarea');
@@ -37,10 +50,10 @@ describe('MODULE 2 - Translate Tab', () => {
 
   test('TT-003 & TT-004: Heavy Payload Translation', () => {
     const longText = 'A'.repeat(10000);
-    useTranslationStore.setState({
-      sourceText: longText,
-      isTranslating: true,
-      translatedText: '',
+    act(() => {
+      useTranslationStore.setState({
+        session: { ...defaultSession, sourceText: longText, status: 'running' }
+      });
     });
     
     render(<Popup />);
@@ -55,9 +68,10 @@ describe('MODULE 7 - Translation API', () => {
   // We mock checking the store or IPC calls if needed.
   test('API-001 & API-002: Ensure TranslationEngine is triggered', () => {
     // In UI, we just check if it triggers IPC
-    useTranslationStore.setState({
-      sourceText: 'Hello',
-      isTranslating: true
+    act(() => {
+      useTranslationStore.setState({
+        session: { ...defaultSession, sourceText: 'Hello', status: 'running' }
+      });
     });
     // The actual provider routing is in TranslationRouter in Main.
     // For UI tests, we just verify the state reflects translating.
@@ -68,9 +82,10 @@ describe('MODULE 7 - Translation API', () => {
 
 describe('MODULE 8 - Mixed Language', () => {
   test('MIX-001: Renders mixed language result safely', () => {
-    useTranslationStore.setState({
-      sourceText: 'Hello こんにちは',
-      translatedText: 'Xin chào',
+    act(() => {
+      useTranslationStore.setState({
+        session: { ...defaultSession, sourceText: 'Hello こんにちは', translatedText: 'Xin chào' }
+      });
     });
     render(<Popup />);
     const textarea = document.querySelector('textarea');

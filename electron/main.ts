@@ -11,9 +11,14 @@ setGlobalDispatcher(new Agent({
   connections: 50
 }));
 
+import { dbManager } from './database/Database';
+import { scheduleHealthMonitor } from './services/BackgroundScheduler';
+
 import { windowManager } from './managers/WindowManager';
 import { mouseHookManager } from './managers/MouseHookManager';
 import { clipboardManager } from './managers/ClipboardManager';
+import { clipboardObserver } from './managers/ClipboardObserver';
+import { triggerGate } from './managers/TriggerGate';
 import { registerWindowIpc } from './ipc/window.ipc';
 import { registerTranslationIpc } from './ipc/translation.ipc';
 import { translationEngine } from './services/TranslationEngine';
@@ -66,16 +71,19 @@ if (!gotTheLock) {
   
   tray = new Tray(trayIcon);
   const contextMenu = Menu.buildFromTemplate([
-    { label: 'Work From Home', enabled: false },
+    { label: 'Work', enabled: false },
     { type: 'separator' },
-    { label: 'Thoát', click: () => app.quit() }
+    { label: 'Cấu hình API Key', click: () => { windowManager.showConfigWindow() } },
+    { label: 'Thoát', click: () => { app.quit() } }
   ]);
-  tray.setToolTip('Work From Home đang chạy ngầm');
+  tray.setToolTip('Work đang chạy ngầm');
   tray.setContextMenu(contextMenu);
 
   tray.on('double-click', () => {
-    if (windowManager.win && windowManager.win.getBounds().x < -1000) {
+    if (windowManager.win && !windowManager.isVisibleState()) {
+      windowManager.sendToMain('clear-translation');
       windowManager.sendToMain('prepare-edit-mode');
+      windowManager.showCenter(true);
     }
   });
 
@@ -84,7 +92,9 @@ if (!gotTheLock) {
   registerTranslationIpc();
 
   // 2.5 Warm-up Translation Engine
-  translationEngine.translateText('Hello', 'en', 'vi').catch(() => {});
+  // REMOVED: Prevent wasteful API quota usage on startup.
+  // 2.7 Schedule background worker
+  scheduleHealthMonitor();
 
   // 3. Khởi tạo UI Window
   windowManager.createWindow(preloadPath, distPath, viteDevServerUrl);
@@ -113,32 +123,55 @@ if (!gotTheLock) {
     }, 3000);
   }
 
-  // Khởi tạo Mouse Hook (tự động dịch bôi đen & phím tắt)
-  mouseHookManager.setOnDirectTranslate((text) => {
-    windowManager.showCenter();
+  // Setup TriggerGate (Event Coalescing)
+  triggerGate.setOnValidTrigger((text, shouldShowUi) => {
+    console.log("[main.ts] MAIN GOT COPY:", text.substring(0, 20), "shouldShowUi:", shouldShowUi);
+    if (shouldShowUi) {
+      windowManager.showCenter(false); // DO NOT steal focus from user's app!
+    }
+    // Always send request to React (so it fetches and caches in the background)
     windowManager.sendToMain('translation-request', text);
   });
 
-  mouseHookManager.setOnToggleApp(() => {
+  // Fast Path: Ctrl+C Keyboard Hook
+  mouseHookManager.on('fast-path-copy', (text) => {
+    triggerGate.processTrigger(text, 'shortcut');
+  });
+
+  // Explicit Path: Alt+Z Keyboard Hook
+  mouseHookManager.on('explicit-translate', (text) => {
+    triggerGate.processExplicitBypass(text);
+  });
+
+  mouseHookManager.on('toggle-app', () => {
     const win = windowManager.win;
     if (win) {
-      if (win.isVisible()) {
+      if (windowManager.isVisibleState()) {
         windowManager.hide();
       } else {
-        windowManager.showCenter();
-        const textToTranslate = clipboardManager.readText();
-        if (textToTranslate && textToTranslate.trim().length > 0) {
-          windowManager.sendToMain('translation-request', textToTranslate);
-        }
+        windowManager.showCenter(true); // Explicit intent, steal focus is OK here
+        // Thay vì tự động đọc clipboard, chúng ta clear ô nhập liệu để người dùng tự gõ!
+        windowManager.sendToMain('clear-translation');
+        windowManager.sendToMain('prepare-edit-mode');
       }
     }
   });
 
+  mouseHookManager.on('start-snipping', () => {
+    windowManager.startSnipping(
+      preloadPath,
+      distPath,
+      viteDevServerUrl
+    );
+  });
+
   mouseHookManager.start();
+  clipboardObserver.start();
   });
 } // Close else block
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   mouseHookManager.stop();
+  clipboardObserver.stop();
 });

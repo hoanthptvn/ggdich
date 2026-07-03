@@ -113,11 +113,11 @@ export function usePopupWindow() {
       });
     };
 
-    w.ipcRenderer.on('window-restored', handleRestore);
-    w.ipcRenderer.on('update-position', handleUpdatePosition);
+    const unsub1 = w.ipcRenderer.on('window-restored', handleRestore);
+    const unsub2 = w.ipcRenderer.on('update-position', handleUpdatePosition);
     return () => {
-      w.ipcRenderer.off('window-restored', handleRestore);
-      w.ipcRenderer.off('update-position', handleUpdatePosition);
+      if (typeof unsub1 === 'function') unsub1();
+      if (typeof unsub2 === 'function') unsub2();
     };
   }, []);
 

@@ -1,28 +1,34 @@
-import { Copy, ClipboardPaste, Sparkles } from 'lucide-react';
+import { Copy, ClipboardPaste, Sparkles, Square } from 'lucide-react';
 import LanguageSelect from '../../../components/LanguageSelect';
 import { TARGET_LANGUAGES } from '../../../../shared/constants';
 import { useTranslationStore } from '../../../store/translationStore';
-
 interface PopupFooterProps {
   onReplace?: () => void;
   onCopy?: () => void;
+  onTranslate?: () => void;
   hideReplace?: boolean;
 }
 
-export default function PopupFooter({ onReplace, onCopy, hideReplace }: PopupFooterProps = {}) {
+export default function PopupFooter({ onReplace, onCopy, onTranslate, hideReplace }: PopupFooterProps = {}) {
   const w = window as any;
   const { 
     targetLang, 
     setTargetLang, 
-    translatedText,
+    requests,
+    focusedRequestId,
     triggerTranslation,
-    isTranslating
+    cancelTranslation
   } = useTranslationStore();
+
+  const currentRequest = focusedRequestId ? requests[focusedRequestId] : null;
+  const requestState = currentRequest?.state || 'IDLE';
+  const translatedText = currentRequest?.translatedText || '';
+  const isTranslating = requestState === 'QUEUED' || requestState === 'ROUTING' || requestState === 'EXECUTING' || requestState === 'STREAMING' || requestState === 'SAVING';
 
   return (
     <div className="c-translator__footer u-flex u-justify-between u-items-center" style={{ position: 'relative', zIndex: 9999, padding: '12px', background: 'var(--clr-white)', borderBottomLeftRadius: '12px', borderBottomRightRadius: '12px' }}>
-      {/* Left: Branding or empty */}
-      <div className="u-flex u-items-center u-gap-1" style={{ flex: 1 }}>
+      {/* Left: Language Select */}
+      <div className="u-flex u-items-center u-gap-2" style={{ flex: 1 }}>
         <LanguageSelect
           value={targetLang}
           onChange={setTargetLang}
@@ -42,17 +48,24 @@ export default function PopupFooter({ onReplace, onCopy, hideReplace }: PopupFoo
         alignItems: 'center'
       }}>
         <button
-          onClick={() => triggerTranslation()}
-          disabled={isTranslating}
+          onClick={() => {
+            if (isTranslating && focusedRequestId) {
+              cancelTranslation(focusedRequestId);
+            } else if (onTranslate) {
+              onTranslate();
+            } else {
+              triggerTranslation();
+            }
+          }}
           className="c-btn c-btn--icon c-btn--round"
           style={{
             width: '100px',
             height: '30px',
             borderRadius: '15px',
-            backgroundColor: 'var(--clr-blue-600)',
+            backgroundColor: isTranslating ? 'var(--clr-red-600, #dc2626)' : 'var(--clr-blue-600)',
             color: 'white',
             border: 'none',
-            cursor: isTranslating ? 'wait' : 'pointer',
+            cursor: 'pointer',
             boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)',
             display: 'flex',
             justifyContent: 'center',
@@ -63,14 +76,20 @@ export default function PopupFooter({ onReplace, onCopy, hideReplace }: PopupFoo
             position: 'relative',
             overflow: 'hidden'
           }}
-          title="Dịch lại (Re-translate)"
+          title={isTranslating ? "Hủy (Cancel)" : "Dịch lại (Re-translate)"}
         >
-          {/* Multiple random stars background effect - No overlap */}
-          <Sparkles size={10} style={{ position: 'absolute', top: '10px', left: '12px', opacity: 0.9 }} className={isTranslating ? "u-pulse" : ""} />
-          <Sparkles size={8}  style={{ position: 'absolute', top: '6px', left: '30px', opacity: 0.6 }} className={isTranslating ? "u-pulse" : ""} />
-          <Sparkles size={16} style={{ position: 'absolute', top: '7px', left: '42px', opacity: 1 }} className={isTranslating ? "u-pulse" : ""} />
-          <Sparkles size={7}  style={{ position: 'absolute', top: '14px', left: '68px', opacity: 0.8 }} className={isTranslating ? "u-pulse" : ""} />
-          <Sparkles size={10} style={{ position: 'absolute', top: '10px', left: '82px', opacity: 0.5 }} className={isTranslating ? "u-pulse" : ""} />
+          {isTranslating ? (
+            <Square size={14} fill="currentColor" />
+          ) : (
+            <>
+              {/* Multiple random stars background effect - No overlap */}
+              <Sparkles size={10} style={{ position: 'absolute', top: '10px', left: '12px', opacity: 0.9 }} />
+              <Sparkles size={8}  style={{ position: 'absolute', top: '6px', left: '30px', opacity: 0.6 }} />
+              <Sparkles size={16} style={{ position: 'absolute', top: '7px', left: '42px', opacity: 1 }} />
+              <Sparkles size={7}  style={{ position: 'absolute', top: '14px', left: '68px', opacity: 0.8 }} />
+              <Sparkles size={10} style={{ position: 'absolute', top: '10px', left: '82px', opacity: 0.5 }} />
+            </>
+          )}
         </button>
       </div>
 
@@ -95,8 +114,6 @@ export default function PopupFooter({ onReplace, onCopy, hideReplace }: PopupFoo
               <span style={{ marginLeft: '4px' }}>Replace</span>
             </button>
           )}
-
-
 
         <button
           onClick={() => {

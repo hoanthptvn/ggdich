@@ -1,38 +1,44 @@
-import { ipcMain } from 'electron';
 import { translationEngine } from '../services/TranslationEngine';
-import { TranslationRequest, TranslationImageRequest } from '../../shared/types';
+import { TranslateRequest } from '../../shared/types';
+import { registerSafeHandler, registerSafeListener } from './IPCUtils';
 
 export function registerTranslationIpc() {
-  ipcMain.on('translate-text', (e, request: TranslationRequest) => {
-    // When triggered from UI (e.g. hitting Enter or changing language), we add a debounce of 300ms
-    translationEngine.translateText(
-      request.text, 
-      request.sourceLang, 
-      request.targetLang, 
-      300, 
-      request.model
-    );
+  registerSafeListener('translate-text', async (e, request: TranslateRequest) => {
+    translationEngine.translateText(request);
+  }, { audit: true });
+
+  registerSafeListener('improve-translation', async (e, request: TranslateRequest) => {
+    translationEngine.improveTranslation(request);
   });
 
-  ipcMain.on('translate-image', (e, request: TranslationImageRequest) => {
-    translationEngine.translateImage(
-      request.base64Img,
-      request.sourceLang,
-      request.targetLang,
-      request.model
-    );
+  registerSafeListener('translate-image', async (e, request: TranslateRequest) => {
+    translationEngine.translateImage(request);
   });
 
-  ipcMain.on('clear-translation-cache', () => {
+  registerSafeListener('cancel-translation', async (e, requestId: string) => {
+    translationEngine.stopTranslation(requestId);
+  });
+
+  // Provider Health IPCs
+  registerSafeHandler('reset-provider-health', async (e, providerId?: string) => {
+    const { providerHealthManager } = require('../services/ProviderHealthManager');
+    providerHealthManager.resetHealth(providerId);
+    return { success: true };
+  });
+
+
+
+
+  registerSafeListener('clear-translation-cache', async () => {
     translationEngine.clearCache();
   });
 
-  ipcMain.on('sync-config', (e, config: { sourceLang?: string, targetLang?: string }) => {
-    translationEngine.updateConfig(config.sourceLang || '', config.targetLang || '');
+  registerSafeListener('sync-config', async (e, config: Record<string, any>) => {
+    translationEngine.updateConfig(config);
   });
 
   // Placeholder for Snipping OCR feature
-  ipcMain.handle('process-image-to-text', async (e, base64Img: string) => {
+  registerSafeHandler('process-image-to-text', async (e, base64Img: string) => {
     // TODO: Send to Gemini 1.5 Flash Vision for OCR
     console.log('[TranslationIPC] process-image-to-text placeholder called');
     return null;

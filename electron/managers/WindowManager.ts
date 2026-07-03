@@ -64,33 +64,54 @@ export class WindowManager {
   }
 
   // Window API
-  public showCenter() {
+  public showCenter(stealFocus: boolean = true) {
     if (!this.win) return;
     this.state = WindowState.CENTER;
+    
+    console.log('[WindowManager] showCenter called. stealFocus:', stealFocus);
+    this.win.setOpacity(1); // RESTORE OPACITY
     
     const { x, y } = windowPosition.getCenterPosition(WindowBounds.NORMAL_WIDTH, WindowBounds.NORMAL_HEIGHT);
     windowAnimator.setBounds(this.win, { x, y, width: WindowBounds.NORMAL_WIDTH, height: WindowBounds.NORMAL_HEIGHT });
     
-    this.win.show();
-    this.win.focus();
+    if (stealFocus) {
+      console.log('[WindowManager] Calling win.show() and win.focus()');
+      this.win.show();
+      this.win.focus();
+    } else {
+      console.log('[WindowManager] Calling win.showInactive() (opacity restored to 1)');
+      this.win.setFocusable(false);
+      this.win.showInactive();
+      this.win.setAlwaysOnTop(true, 'screen-saver');
+      this.win.moveTop();
+    }
     windowAnimator.notifyRendererState(this.win, this.state);
   }
 
-  public showNearCursor() {
+  public showNearCursor(stealFocus: boolean = true) {
     if (!this.win) return;
     this.state = WindowState.CURSOR;
+    
+    this.win.setOpacity(1); // RESTORE OPACITY
     
     const { x, y } = windowPosition.getCursorPosition(WindowBounds.NORMAL_WIDTH, WindowBounds.NORMAL_HEIGHT);
     windowAnimator.setBounds(this.win, { x, y, width: WindowBounds.NORMAL_WIDTH, height: WindowBounds.NORMAL_HEIGHT });
     
-    this.win.show();
-    this.win.focus();
+    if (stealFocus) {
+      this.win.show();
+      this.win.focus();
+    } else {
+      this.win.setFocusable(false);
+      this.win.showInactive();
+      this.win.setAlwaysOnTop(true, 'screen-saver');
+      this.win.moveTop();
+    }
     windowAnimator.notifyRendererState(this.win, this.state);
   }
 
-  public showAtCursor() {
+  public showAtCursor(stealFocus: boolean = true) {
     // Alias to showNearCursor for backward compatibility with old code
-    this.showNearCursor();
+    this.showNearCursor(stealFocus);
   }
 
   public expand() {
@@ -128,10 +149,15 @@ export class WindowManager {
   public hide() {
     if (this.win) {
       this.win.blur(); // Ép hệ điều hành trả lại Focus cho cửa sổ bên dưới
-      this.win.hide();
+      this.win.setOpacity(0);
+      this.win.setBounds({ x: -10000, y: -10000, width: 1, height: 1 });
       this.state = WindowState.HIDDEN;
       windowAnimator.notifyRendererState(this.win, this.state);
     }
+  }
+
+  public isVisibleState(): boolean {
+    return this.state !== WindowState.HIDDEN;
   }
 
   // IPC and utilities
@@ -157,7 +183,7 @@ export class WindowManager {
   }
 
   public isPointInsideWindow(x: number, y: number): boolean {
-    if (!this.win || !this.win.isVisible()) return false;
+    if (!this.win || !this.isVisibleState()) return false;
     const bounds = this.win.getBounds();
     return (
       x >= bounds.x &&

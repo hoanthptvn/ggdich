@@ -17,32 +17,15 @@ vi.mock('node:dns/promises', () => ({
 }));
 
 // ═══════════════════════════════════════════════════════════════
-//  TranslationEngine — Image Model Selection
+//  TranslationEngine — Image Model Selection (Via Router)
 // ═══════════════════════════════════════════════════════════════
 describe('TranslationEngine — Image model selection logic', () => {
-  // We test the model selection logic in isolation (pure function logic)
-  const resolveImageModel = (preferredModel?: string): string => {
-    return preferredModel?.startsWith('gemini') ? preferredModel : 'gemini-1.5-flash';
-  };
+  const router = new TranslationRouter();
 
-  it('TC-IMG-001: No model specified → defaults to gemini-1.5-flash', () => {
-    expect(resolveImageModel(undefined)).toBe('gemini-1.5-flash');
-  });
-
-  it('TC-IMG-002: Google model specified → overridden to gemini-1.5-flash', () => {
-    expect(resolveImageModel('google')).toBe('gemini-1.5-flash');
-  });
-
-  it('TC-IMG-003: Gemini model specified → kept as-is', () => {
-    expect(resolveImageModel('gemini-2.5-flash')).toBe('gemini-2.5-flash');
-  });
-
-  it('TC-IMG-004: gemini-1.5-flash specified → kept', () => {
-    expect(resolveImageModel('gemini-1.5-flash')).toBe('gemini-1.5-flash');
-  });
-
-  it('TC-IMG-005: gemini-3.1-flash-lite specified → kept', () => {
-    expect(resolveImageModel('gemini-3.1-flash-lite')).toBe('gemini-3.1-flash-lite');
+  it('TC-IMG-001: isOCR flag always routes to gemini-2.5-flash regardless of mode', () => {
+    expect(router.route('[Hình ảnh]', 'fast', true).model).toBe('gemini-2.5-flash');
+    expect(router.route('[Hình ảnh]', 'smart', true).model).toBe('gemini-2.5-flash');
+    expect(router.route('[Hình ảnh]', 'best', true).model).toBe('gemini-2.5-flash');
   });
 });
 
@@ -51,7 +34,6 @@ describe('TranslationEngine — Image model selection logic', () => {
 // ═══════════════════════════════════════════════════════════════
 describe('TranslationEngine — Provider fallback logic', () => {
   it('TC-FALLBACK-001: Google → falls back to Gemini on first failure', () => {
-    // Simulate fallback state machine
     let provider = 'google';
     let hasFallenBack = false;
 
@@ -112,11 +94,11 @@ describe('Router + Cache Integration', () => {
   });
 
   it('TC-INT-001: Different routes produce different cache keys', () => {
-    const short = 'Hello'; // routes to google
-    const long = 'A'.repeat(500); // routes to gemini
+    const short = 'Hello'; // routes to google in smart mode
+    const long = 'A'.repeat(500); // routes to gemini in smart mode
 
-    const routeShort = router.route(short);
-    const routeLong = router.route(long);
+    const routeShort = router.route(short, 'smart');
+    const routeLong = router.route(long, 'smart');
 
     const keyShort = cache.getCacheKey(short, 'en', 'vi', routeShort.provider, routeShort.model);
     const keyLong = cache.getCacheKey(long, 'en', 'vi', routeLong.provider, routeLong.model);
@@ -125,7 +107,7 @@ describe('Router + Cache Integration', () => {
   });
 
   it('TC-INT-002: Same text but different language → different cache keys', () => {
-    const route = router.route('Hello');
+    const route = router.route('Hello', 'smart');
     const keyVI = cache.getCacheKey('Hello', 'en', 'vi', route.provider, route.model);
     const keyKO = cache.getCacheKey('Hello', 'en', 'ko', route.provider, route.model);
 

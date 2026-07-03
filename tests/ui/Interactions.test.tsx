@@ -6,20 +6,33 @@ import userEvent from '@testing-library/user-event';
 import Popup from '../../src/pages/Popup/index';
 import { useTranslationStore } from '../../src/store/translationStore';
 import { vi } from 'vitest';
+import { TranslationSession } from '../../shared/types';
+
+const defaultSession: TranslationSession = {
+  id: '',
+  sourceText: '',
+  translatedText: '',
+  status: 'idle',
+  provider: null,
+  model: null,
+  createdAt: 0,
+  updatedAt: 0
+};
 
 beforeEach(() => {
-  useTranslationStore.setState({
-    sourceText: '',
-    translatedText: '',
-    isTranslating: false,
+  act(() => {
+    useTranslationStore.setState({
+      session: { ...defaultSession }
+    });
   });
 });
 
 describe('MODULE 10 - Copy', () => {
   test('CPY-001: Click Copy with content', async () => {
-    useTranslationStore.setState({
-      sourceText: 'Hello',
-      translatedText: 'Xin chào',
+    act(() => {
+      useTranslationStore.setState({
+        session: { ...defaultSession, sourceText: 'Hello', translatedText: 'Xin chào' }
+      });
     });
     render(<Popup />);
     
@@ -30,7 +43,6 @@ describe('MODULE 10 - Copy', () => {
     // Find copy button (usually has an icon, but we might rely on the class or title)
     // Wait, the copy button in PopupFooter has an onClick that calls writeText or IPC write-clipboard.
     // In our app, copy button is inside PopupFooter. Let's find it.
-    const copyBtns = screen.getAllByRole('button').filter(btn => btn.className.includes('c-btn--icon'));
     const footer = document.querySelector('.c-translator__footer');
     const footerBtns = footer?.querySelectorAll('button');
     if (footerBtns) {
@@ -46,14 +58,10 @@ describe('MODULE 10 - Copy', () => {
 
 describe('MODULE 11 - Scroll', () => {
   test('SCR-001: Scroll synchronization is configured', async () => {
-    // We cannot easily test real DOM scroll sync in JSDOM, 
-    // but we can verify the textareas are rendered and have the onScroll handler attached,
-    // or simply that they exist.
     render(<Popup />);
     await userEvent.click(screen.getByText('Edit'));
     const textareas = document.querySelectorAll('textarea');
     expect(textareas.length).toBe(2);
-    // Since scroll handlers are internal to the component, we just verify they render without crashing
   });
 });
 

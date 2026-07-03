@@ -20,6 +20,8 @@ export default function Popup() {
   const rightDivRef = useRef<HTMLDivElement>(null);
   const leftTextareaRef = useRef<HTMLTextAreaElement>(null);
   const rightTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const lastUserEditRef = useRef<number>(0);
+  const typingRightRef = useRef(false);
   const [windowState, setWindowState] = useState('CENTER');
   
   const isMaximized = windowState === 'EXPANDED';
@@ -30,11 +32,9 @@ export default function Popup() {
   useTranslationIPC();
 
   const {
-    sourceText,
+    requests,
+    focusedRequestId,
     setSourceText,
-    translatedText,
-    setTranslatedText,
-    isTranslating,
     isImageTranslation,
     setIsImageTranslation,
     activeSide,
@@ -45,6 +45,11 @@ export default function Popup() {
     detectedSourceLang,
     systemError
   } = useTranslationStore();
+
+  const currentRequest = focusedRequestId ? requests[focusedRequestId] : null;
+  const sourceText = currentRequest?.sourceText || '';
+  const translatedText = currentRequest?.translatedText || '';
+  const requestState = currentRequest?.state || 'IDLE';
 
   const toggleMaximize = () => {
     const w = window as any;
@@ -92,28 +97,35 @@ export default function Popup() {
     }
   }, [windowState]);
 
+  // Reset typing refs on tab switch to ensure sync happens
+  useEffect(() => {
+    lastUserEditRef.current = 0;
+    typingRightRef.current = false;
+  }, [activeTab]);
+
   // Sync sourceText to localInput when it changes
   useEffect(() => {
-    if (activeSide !== 'left') {
+    const now = Date.now();
+    if (now - lastUserEditRef.current > 1000) {
       setLocalInput(sourceText);
     }
     setIsInteracting(false); // Reset interacting state on new translation
-  }, [sourceText, activeSide]);
+  }, [sourceText]);
 
   // Sync translatedText to localOutput when it changes
   useEffect(() => {
-    if (activeSide !== 'right') {
+    if (!typingRightRef.current) {
       setLocalOutput(translatedText);
     }
-  }, [translatedText, activeSide]);
+  }, [translatedText]);
 
   // Handle image translation switch to edit mode
   useEffect(() => {
-    if (activeTab === 'edit' && isImageTranslation && !isTranslating) {
+    if (activeTab === 'edit' && isImageTranslation && requestState !== 'EXECUTING' && requestState !== 'STREAMING') {
       setSourceText(translatedText);
       setIsImageTranslation(false);
     }
-  }, [activeTab, isImageTranslation, isTranslating, translatedText, setSourceText, setIsImageTranslation]);
+  }, [activeTab, isImageTranslation, requestState, translatedText, setSourceText, setIsImageTranslation]);
 
   // Debounce typing from localInput -> sourceText (Left side)
   useEffect(() => {
@@ -122,24 +134,15 @@ export default function Popup() {
       if (localInput !== sourceText) {
         useTranslationStore.getState().setIsImageTranslation(false);
         setSourceText(localInput);
-        triggerTranslation();
+        triggerTranslation(localInput);
       }
     }, 800);
     return () => clearTimeout(timer);
   }, [localInput, isSplitMode, activeSide, sourceText, triggerTranslation, setSourceText]);
 
-  // Debounce typing from localOutput -> translatedText (Right side)
-  useEffect(() => {
-    if (!isSplitMode || activeSide !== 'right') return;
-    const timer = setTimeout(() => {
-      if (localOutput !== translatedText) {
-        useTranslationStore.getState().setIsImageTranslation(false);
-        setTranslatedText(localOutput);
-        triggerTranslation();
-      }
-    }, 800);
-    return () => clearTimeout(timer);
-  }, [localOutput, isSplitMode, activeSide, translatedText, triggerTranslation, setTranslatedText]);
+  // Sync localOutput is just done in the component, no need to push back to store 
+  // because translatedText is driven by the backend. User edits to localOutput 
+  // will be picked up by the Copy/Replace buttons directly from localOutput state.
 
   // Synchronized proportional scrolling handlers for Edit tab
   const handleLeftScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
@@ -203,20 +206,20 @@ export default function Popup() {
         setWindowState(state);
       };
 
-      w.ipcRenderer.on('translation-request', handleRequest);
-      w.ipcRenderer.on('translation-request-image', handleRequest);
-      w.ipcRenderer.on('prepare-edit-mode', handlePrepareEdit);
-      w.ipcRenderer.on('do-fade-out', handleFadeOut);
-      w.ipcRenderer.on('shortcut-failed', handleShortcutFailed);
-      w.ipcRenderer.on('window-state-changed', handleWindowStateChanged);
+      const unsub1 = w.ipcRenderer.on('translation-request', handleRequest);
+      const unsub2 = w.ipcRenderer.on('translation-request-image', handleRequest);
+      const unsub3 = w.ipcRenderer.on('prepare-edit-mode', handlePrepareEdit);
+      const unsub4 = w.ipcRenderer.on('do-fade-out', handleFadeOut);
+      const unsub5 = w.ipcRenderer.on('shortcut-failed', handleShortcutFailed);
+      const unsub6 = w.ipcRenderer.on('window-state-changed', handleWindowStateChanged);
       
       return () => {
-        w.ipcRenderer.off('translation-request', handleRequest);
-        w.ipcRenderer.off('translation-request-image', handleRequest);
-        w.ipcRenderer.off('prepare-edit-mode', handlePrepareEdit);
-        w.ipcRenderer.off('do-fade-out', handleFadeOut);
-        w.ipcRenderer.off('shortcut-failed', handleShortcutFailed);
-        w.ipcRenderer.off('window-state-changed', handleWindowStateChanged);
+        if (typeof unsub1 === 'function') unsub1();
+        if (typeof unsub2 === 'function') unsub2();
+        if (typeof unsub3 === 'function') unsub3();
+        if (typeof unsub4 === 'function') unsub4();
+        if (typeof unsub5 === 'function') unsub5();
+        if (typeof unsub6 === 'function') unsub6();
       };
     }
   }, [setActiveSide]);
@@ -305,8 +308,7 @@ export default function Popup() {
                 onChange={(e) => setLocalOutput(e.target.value)}
                 onFocus={() => {}}
                 placeholder="Translation result will appear here..."
-                isTranslating={isTranslating}
-                showSkeleton={true}
+                showSkeleton={requestState === 'QUEUED' || requestState === 'ROUTING'}
                 skeletonLines={Math.max(3, Math.min(15, Math.ceil(sourceText.length / 50)))}
                 langCode={targetLang}
                 variant="plain"
@@ -322,11 +324,13 @@ export default function Popup() {
                 onScroll={handleLeftScroll}
                 style={{ padding: '0 16px' }}
                 value={localInput}
-                onChange={(e) => setLocalInput(e.target.value)}
+                onChange={(e) => {
+                  lastUserEditRef.current = Date.now();
+                  setLocalInput(e.target.value);
+                }}
                 onFocus={() => setActiveSide('left')}
                 placeholder="Type text to translate..."
-                isTranslating={isTranslating}
-                showSkeleton={activeSide === 'right'}
+                showSkeleton={(requestState === 'QUEUED' || requestState === 'ROUTING') && activeSide === 'right'}
                 skeletonLines={Math.max(3, Math.min(15, Math.ceil(sourceText.length / 50)))}
                 langCode={sourceLang === 'auto' ? detectedSourceLang || 'en' : sourceLang}
               />
@@ -335,11 +339,13 @@ export default function Popup() {
                 onScroll={handleRightScroll}
                 style={{ padding: '0 5px 0 0' }}
                 value={localOutput}
-                onChange={(e) => setLocalOutput(e.target.value)}
+                onChange={(e) => {
+                  typingRightRef.current = true;
+                  setLocalOutput(e.target.value);
+                }}
                 onFocus={() => setActiveSide('right')}
                 placeholder="Translation result will appear here..."
-                isTranslating={isTranslating}
-                showSkeleton={activeSide === 'left'}
+                showSkeleton={(requestState === 'QUEUED' || requestState === 'ROUTING') && activeSide === 'left'}
                 skeletonLines={Math.max(3, Math.min(15, Math.ceil(sourceText.length / 50)))}
                 langCode={targetLang}
                 variant="plain"
@@ -347,25 +353,26 @@ export default function Popup() {
             </div>
           )}
 
+
         </div>
 
-        <PopupFooter 
-          hideReplace={activeTab === 'edit'}
-          onReplace={() => {
-            const w = window as any;
-            const textToUse = activeTab === 'edit' ? localOutput : translatedText;
-            if (textToUse && w.ipcRenderer) {
-              w.ipcRenderer.send('do-replace-text', textToUse);
-            }
-          }}
-          onCopy={() => {
-            const w = window as any;
-            const textToUse = activeTab === 'edit' ? localOutput : translatedText;
-            if (textToUse && w.ipcRenderer) {
-              w.ipcRenderer.send('copy-text', textToUse);
-            }
-          }}
-        />
+          <PopupFooter 
+            hideReplace={activeTab === 'edit'}
+            onReplace={() => {
+              const w = window as any;
+              const textToUse = activeTab === 'edit' ? localOutput : translatedText;
+              if (textToUse && w.ipcRenderer) {
+                w.ipcRenderer.send('do-replace-text', textToUse);
+              }
+            }}
+            onCopy={() => {
+              const w = window as any;
+              const textToUse = activeTab === 'edit' ? localOutput : translatedText;
+              if (textToUse && w.ipcRenderer) {
+                w.ipcRenderer.send('copy-text', textToUse);
+              }
+            }}
+          />
         </div>
       </div>
     </div>

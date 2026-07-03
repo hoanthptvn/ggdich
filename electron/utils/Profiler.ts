@@ -18,12 +18,13 @@ export class Profiler {
   public end() {
     const now = performance.now();
     const totalDuration = now - this.startTime;
-    
+        /*
     console.log(`\n=== ⏱️ Profiling: ${this.context} ===`);
     this.steps.forEach(step => {
       console.log(`- ${step.name.padEnd(20)}: ${step.time.toFixed(2).padStart(6)} ms`);
     });
     console.log(`-----------------------------------`);
     console.log(`  Total Time          : ${totalDuration.toFixed(2).padStart(6)} ms\n`);
+    */
   }
 }

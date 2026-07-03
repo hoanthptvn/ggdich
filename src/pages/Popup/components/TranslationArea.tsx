@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Volume2 } from 'lucide-react';
 
 interface TranslationAreaProps {
@@ -6,7 +6,7 @@ interface TranslationAreaProps {
   onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void;
   onFocus: () => void;
   placeholder: string;
-  isTranslating: boolean;
+  requestState?: string;
   showSkeleton: boolean;
   className?: string;
   style?: React.CSSProperties;
@@ -23,7 +23,6 @@ export default function TranslationArea({
   onChange,
   onFocus,
   placeholder,
-  isTranslating,
   showSkeleton,
   className = '',
   style,
@@ -41,6 +40,17 @@ export default function TranslationArea({
     window.addEventListener('stop-all-audio', handleStop);
     return () => window.removeEventListener('stop-all-audio', handleStop);
   }, []);
+
+  const localRef = useRef<HTMLTextAreaElement>(null);
+  const actualRef = textareaRef || localRef;
+
+  // Safe Uncontrolled DOM Sync
+  useEffect(() => {
+    if (actualRef.current && actualRef.current.value !== value) {
+      // Only sync if the prop is strictly different from the DOM
+      actualRef.current.value = value || '';
+    }
+  }, [value, actualRef]);
 
   const handlePlayTTS = async () => {
     const w = window as any;
@@ -104,28 +114,34 @@ export default function TranslationArea({
           ...(variant === 'plain' ? { background: 'transparent', boxShadow: 'none', border: 'none', borderRadius: 0, paddingLeft: 0, paddingRight: 0 } : {})
         }}
       >
-        {isTranslating && showSkeleton ? (
-          <div className="u-flex u-h-full u-w-full" style={{ padding: '0.5rem' }}>
+        {showSkeleton && (
+          <div className="u-flex u-h-full u-w-full" style={{ position: 'absolute', top: 0, left: 0, padding: '0.5rem', background: 'var(--clr-white)', zIndex: 10 }}>
             <div className="c-skeleton-wrapper" style={{ width: '100%', gap: '12px', display: 'flex', flexDirection: 'column' }}>
               {Array.from({ length: Math.max(3, skeletonLines) }).map((_, i) => (
                 <div key={i} className="c-skeleton c-skeleton--line" style={{ height: '14px', borderRadius: '4px', width: '100%' }}></div>
               ))}
             </div>
           </div>
-        ) : (
-          <textarea
-            ref={textareaRef}
-            value={value}
-            onChange={onChange}
-            onFocus={onFocus}
-            onScroll={onScroll}
-            readOnly={readOnly}
-            spellCheck={false}
-            className="c-translator__textarea custom-scrollbar"
-            placeholder={placeholder}
-            style={{ fontSize: '0.9375rem', color: 'var(--clr-gray-800)', flex: 1, paddingBottom: '30px' }}
-          />
         )}
+        <textarea
+          ref={actualRef}
+          defaultValue={value}
+          onChange={onChange}
+          onFocus={onFocus}
+          onScroll={onScroll}
+          readOnly={readOnly}
+          spellCheck={false}
+          className="c-translator__textarea custom-scrollbar"
+          placeholder={placeholder}
+          style={{ 
+            fontSize: '0.9375rem', 
+            color: 'var(--clr-gray-800)', 
+            flex: 1, 
+            paddingBottom: '30px',
+            opacity: showSkeleton ? 0 : 1,
+            pointerEvents: showSkeleton ? 'none' : 'auto'
+          }}
+        />
         
         {/* TTS Button */}
         {!showSkeleton && value && value.trim().length > 0 && (

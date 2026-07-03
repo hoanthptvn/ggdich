@@ -3,7 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ITranslationProvider } from './ITranslationProvider';
 
+import { ProviderConfigurationError } from '../services/errors/ProviderConfigurationError';
+
 export class GeminiTranslator implements ITranslationProvider {
+  public capabilities = {
+    streaming: true,
+    supportsOCR: true,
+    supportsGlossary: false,
+    supportsMarkdown: true
+  };
+
   private cachedApiKey: string | null = null;
 
   private getApiKey(): string {
@@ -44,7 +53,8 @@ export class GeminiTranslator implements ITranslationProvider {
   public async *translateStream(text: string, sl: string, tl: string, modelType: string, signal?: AbortSignal): AsyncGenerator<string, void, unknown> {
     const apiKey = this.getApiKey();
     if (!apiKey) {
-      throw new Error('Chưa cấu hình VITE_GEMINI_API_KEY trong file .env.');
+      this.cachedApiKey = null; // Clear to allow re-reading from .env
+      throw new ProviderConfigurationError('Chưa cấu hình VITE_GEMINI_API_KEY trong file .env.');
     }
 
     const genAI = new GoogleGenerativeAI(apiKey);
@@ -63,13 +73,9 @@ CRITICAL RULES:
 Text to translate:
 ${text}`;
       
-      const result = await Promise.race([
-        model.generateContentStream(prompt),
-        new Promise<any>((_, reject) => {
-          if (signal?.aborted) return reject(new Error('AbortError'));
-          signal?.addEventListener('abort', () => reject(new Error('AbortError')));
-        })
-      ]);
+      const result = await model.generateContentStream({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }]
+      }, { signal });
       
       for await (const chunk of result.stream) {
         if (signal?.aborted) throw new Error('AbortError');
@@ -110,13 +116,9 @@ CRITICAL RULES:
         }
       ];
 
-      const result = await Promise.race([
-        model.generateContentStream([prompt, ...imageParts]),
-        new Promise<any>((_, reject) => {
-          if (signal?.aborted) return reject(new Error('AbortError'));
-          signal?.addEventListener('abort', () => reject(new Error('AbortError')));
-        })
-      ]);
+      const result = await model.generateContentStream({
+        contents: [{ role: 'user', parts: [{ text: prompt }, ...imageParts] }]
+      }, { signal });
       
       for await (const chunk of result.stream) {
         if (signal?.aborted) throw new Error('AbortError');
@@ -125,6 +127,77 @@ CRITICAL RULES:
     } catch (error: any) {
       console.error('Image Translation error:', error);
       throw error;
+    }
+  }
+  public async *improveStream(text: string, tl: string, modelType: string, signal?: AbortSignal): AsyncGenerator<string, void, unknown> {
+    const apiKey = this.getApiKey();
+    if (!apiKey) {
+      this.cachedApiKey = null; // Clear to allow re-reading from .env
+      throw new ProviderConfigurationError('Chưa cấu hình VITE_GEMINI_API_KEY trong file .env.');
+    }
+
+    const genAI = new GoogleGenerativeAI(apiKey);
+    
+    try {
+      const model = genAI.getGenerativeModel({ model: modelType });
+      const prompt = `You are a highly accurate translation engine and writing assistant. 
+Please improve the following text, which is written in [${tl}].
+CRITICAL RULES:
+1. Fix any grammar or spelling mistakes.
+2. Make the writing style more natural, fluent, and professional.
+3. Preserve all formatting, including markdown, HTML tags, and line breaks.
+4. DO NOT translate URLs, emails, code blocks, or numbers.
+5. Provide ONLY the final improved text. No conversational text, no explanations.
+
+Text to improve:
+${text}`;
+      
+      const result = await model.generateContentStream({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }]
+      }, { signal });
+      
+      for await (const chunk of result.stream) {
+        if (signal?.aborted) throw new Error('AbortError');
+        yield chunk.text();
+      }
+    } catch (error: any) {
+      console.error('Improve error:', error);
+      throw error;
+    }
+  }
+
+  public async healthCheck(): Promise<import('../../shared/types').HealthCheckResult> {
+    const startTime = Date.now();
+    try {
+      const apiKey = this.getApiKey();
+      if (!apiKey) {
+        return { status: 'dead', latency: 0, error: 'API Key not configured' };
+      }
+
+      // Fast, lightweight ping to models list
+      const genAI = new GoogleGenerativeAI(apiKey);
+      const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash-8b' });
+      
+      // Just a tiny generation
+      await model.generateContent({
+        contents: [{ role: 'user', parts: [{ text: 'Ping' }] }],
+        generationConfig: { maxOutputTokens: 1 }
+      });
+      
+      return { 
+        status: 'healthy', 
+        latency: Date.now() - startTime 
+      };
+    } catch (error: any) {
+      let status: 'dead' | 'degraded' = 'degraded';
+      if (error.message?.includes('403') || error.message?.includes('API_KEY')) {
+        status = 'dead';
+      }
+      return { 
+        status, 
+        latency: Date.now() - startTime, 
+        error: error.message 
+      };
     }
   }
 }

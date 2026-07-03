@@ -1,63 +1,100 @@
 import { create } from 'zustand';
-import type { AIModel, LanguageCode } from '../../shared/types';
+import type { LanguageCode, QualityMode, TranslationRequestState, TranslationState } from '../../shared/types';
+import { v4 as uuidv4 } from 'uuid';
 
-interface TranslationState {
-  // State
-  sourceText: string;
-  translatedText: string;
-  isTranslating: boolean;
+interface TranslationStateStore {
+  // Job State Machine
+  requests: Record<string, TranslationRequestState>;
+  activeRequestId: string | null;
+  focusedRequestId: string | null;
+
+  // Other UI States
   isImageTranslation: boolean;
   currentImageBase64: string | null;
   detectedSourceLang: LanguageCode | null;
   sourceLang: LanguageCode;
   targetLang: LanguageCode;
-  activeSide: 'left' | 'right';
-  selectedModel: AIModel;
+  qualityMode: QualityMode;
   skipNextTranslation: boolean;
+  systemError: string | null;
+  activeSide: 'left' | 'right';
 
-  // Basic Setters
+  // Setters
+  updateRequest: (id: string, payload: Partial<TranslationRequestState>) => void;
+  setActiveRequest: (id: string | null) => void;
+  setFocusedRequest: (id: string | null) => void;
+  
   setSourceText: (text: string) => void;
-  setTranslatedText: (text: string) => void;
-  setIsTranslating: (status: boolean) => void;
   setIsImageTranslation: (status: boolean) => void;
   setCurrentImageBase64: (base64: string | null) => void;
   setDetectedSourceLang: (lang: LanguageCode | null) => void;
   setSourceLang: (lang: LanguageCode) => void;
   setTargetLang: (lang: LanguageCode) => void;
-  setActiveSide: (side: 'left' | 'right') => void;
-  setSelectedModel: (model: AIModel) => void;
+  setQualityMode: (mode: QualityMode) => void;
   setSkipNextTranslation: (skip: boolean) => void;
-  systemError: string | null;
   setSystemError: (error: string | null) => void;
+  setActiveSide: (side: 'left' | 'right') => void;
 
-  // Complex Actions
+
+  
+
   handleSwap: () => void;
-  triggerTranslation: () => void;
+  triggerTranslation: (overrideText?: string, mode?: 'translate' | 'improve') => void;
+  cancelTranslation: (requestId: string) => void;
+  clearTranslation: () => void;
 }
 
-const getInitialModel = (): AIModel => {
-  const saved = localStorage.getItem('ai-model') as AIModel;
-  const validModels = ['google', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
-  return validModels.includes(saved) ? saved : 'gemini-3.1-flash-lite';
+const getInitialMode = (): QualityMode => {
+  const saved = localStorage.getItem('quality-mode') as QualityMode;
+  const validModes = ['fast', 'smart', 'best'];
+  return validModes.includes(saved) ? saved : 'smart';
 };
 
-export const useTranslationStore = create<TranslationState>((set, get) => ({
-  sourceText: '',
-  translatedText: '',
-  isTranslating: false,
+export const useTranslationStore = create<TranslationStateStore>((set, get) => ({
+  requests: {},
+  activeRequestId: null,
+  focusedRequestId: null,
+  
   isImageTranslation: false,
   currentImageBase64: null,
   detectedSourceLang: null,
   sourceLang: (localStorage.getItem('source-lang') as LanguageCode) || 'auto',
   targetLang: (localStorage.getItem('target-lang') as LanguageCode) || 'vi',
-  activeSide: 'left',
-  selectedModel: getInitialModel(),
+  qualityMode: getInitialMode(),
   skipNextTranslation: false,
+  activeSide: 'left',
   systemError: null,
 
-  setSourceText: (text) => set({ sourceText: text }),
-  setTranslatedText: (text) => set({ translatedText: text }),
-  setIsTranslating: (status) => set({ isTranslating: status }),
+
+
+
+
+  updateRequest: (id, payload) => set((state) => {
+    const existing = state.requests[id] || {};
+    return { 
+      requests: { 
+        ...state.requests, 
+        [id]: { ...existing, ...payload } 
+      } 
+    };
+  }),
+
+  setActiveRequest: (id) => set({ activeRequestId: id }),
+  setFocusedRequest: (id) => set({ focusedRequestId: id }),
+
+  setSourceText: (text) => set((state) => {
+    if (!state.focusedRequestId) return {};
+    const req = state.requests[state.focusedRequestId];
+    if (!req) return {};
+    return {
+      requests: {
+        ...state.requests,
+        [state.focusedRequestId]: { ...req, sourceText: text }
+      }
+    };
+  }),
+  
+  setActiveSide: (side) => set({ activeSide: side }),
   setIsImageTranslation: (status) => set({ isImageTranslation: status }),
   setCurrentImageBase64: (base64) => set({ currentImageBase64: base64 }),
   setDetectedSourceLang: (lang) => set({ detectedSourceLang: lang }),
@@ -84,38 +121,45 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
     get().triggerTranslation();
   },
 
-  setActiveSide: (side) => set({ activeSide: side }),
-
-  setSelectedModel: (model) => {
-    localStorage.setItem('ai-model', model);
-    set({ selectedModel: model });
+  setQualityMode: (mode) => {
+    localStorage.setItem('quality-mode', mode);
+    set({ qualityMode: mode });
+    get().triggerTranslation();
   },
 
   setSkipNextTranslation: (skip) => set({ skipNextTranslation: skip }),
   setSystemError: (error) => set({ systemError: error }),
 
   handleSwap: () => {
-    const { sourceLang, targetLang, sourceText, translatedText } = get();
-    if (sourceLang === 'auto') return;
+    const state = get();
+    if (state.sourceLang === 'auto' || !state.focusedRequestId) return;
+    const req = state.requests[state.focusedRequestId];
+    if (!req) return;
 
-    const newSourceLang = targetLang;
-    const newTargetLang = sourceLang;
-    const newSourceText = translatedText;
-    const newTranslatedText = sourceText;
+    const newSourceLang = state.targetLang;
+    const newTargetLang = state.sourceLang;
+    const newSourceText = req.translatedText;
+    const newTranslatedText = req.sourceText;
 
-    set({
+    set((s) => ({
       skipNextTranslation: true,
       sourceLang: newSourceLang,
       targetLang: newTargetLang,
-      sourceText: newSourceText,
-      translatedText: newTranslatedText
-    });
+      requests: {
+        ...s.requests,
+        [s.focusedRequestId!]: {
+          ...req,
+          sourceText: newSourceText,
+          translatedText: newTranslatedText
+        }
+      }
+    }));
     
     const w = window as any;
     if (w.ipcRenderer) w.ipcRenderer.send('sync-config', { sourceLang: newSourceLang, targetLang: newTargetLang });
   },
 
-  triggerTranslation: () => {
+  triggerTranslation: (overrideText?: string, mode: 'translate' | 'improve' = 'translate') => {
     const state = get();
     const w = window as any;
     if (!w.api) return;
@@ -125,38 +169,123 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
       return;
     }
 
+    const sessionId = uuidv4();
+    set({ activeRequestId: sessionId, focusedRequestId: sessionId });
+
     if (state.isImageTranslation) {
       if (!state.currentImageBase64) return;
       
+      // We don't create the full robust state here because Backend is the Single Source of Truth,
+      // but we create a stub so UI can show skeleton immediately
+      const initialReq: TranslationRequestState = {
+        id: sessionId,
+        sourceText: '[Đang phân tích hình ảnh...]',
+        sourceLang: state.sourceLang,
+        targetLang: state.targetLang,
+        mode: state.qualityMode,
+        state: 'QUEUED' as TranslationState,
+        phase: 'PreExecution',
+        translatedText: '',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        isImageTranslation: true,
+        base64Img: state.currentImageBase64
+      };
+      
+      set((s) => ({ requests: { ...s.requests, [sessionId]: initialReq } }));
+      
       w.api.translateImage({
+        sessionId,
         base64Img: state.currentImageBase64,
         sourceLang: state.sourceLang,
         targetLang: state.targetLang,
-        model: state.selectedModel
+        mode: state.qualityMode
       });
     } else {
-      const isReverse = state.activeSide === 'right';
-      const textToTranslate = isReverse ? state.translatedText : state.sourceText;
+      let textToTranslate = '';
+      if (overrideText !== undefined) {
+        textToTranslate = overrideText;
+      } else if (state.focusedRequestId && state.requests[state.focusedRequestId]) {
+        textToTranslate = state.requests[state.focusedRequestId].sourceText;
+      }
 
       if (!textToTranslate.trim() || textToTranslate === '[Đang phân tích hình ảnh...]') {
-        if (isReverse) set({ sourceText: '' });
-        else set({ translatedText: '' });
         return;
       }
 
-      if (isReverse) set({ sourceText: '' });
-      else set({ translatedText: '' });
+      const initialReq: TranslationRequestState = {
+        id: sessionId,
+        sourceText: textToTranslate,
+        sourceLang: state.sourceLang,
+        targetLang: state.targetLang,
+        mode: state.qualityMode,
+        state: 'QUEUED' as TranslationState,
+        phase: 'PreExecution',
+        translatedText: '',
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      };
       
-      const effectiveTargetLang = isReverse 
-        ? (state.sourceLang === 'auto' ? (state.detectedSourceLang || 'en') : state.sourceLang) 
-        : state.targetLang;
-
-      w.api.translateText({
+      set((s) => ({ requests: { ...s.requests, [sessionId]: initialReq } }));
+      
+      const payload = {
+        sessionId,
         text: textToTranslate,
-        sourceLang: isReverse ? state.targetLang : state.sourceLang,
-        targetLang: effectiveTargetLang,
-        model: state.selectedModel
-      });
+        sourceLang: state.sourceLang,
+        targetLang: state.targetLang,
+        mode: state.qualityMode,
+        metadata: {
+          isInternalTrigger: true
+        }
+      };
+      
+      if (mode === 'improve') {
+        w.api.improveTranslation(payload);
+      } else {
+        w.api.translateText(payload);
+      }
     }
+  },
+
+  cancelTranslation: (requestId: string) => {
+    const w = window as any;
+    if (w.api && w.api.cancelTranslation) {
+      // Optimistic UI update
+      set((s) => {
+        const existing = s.requests[requestId];
+        if (!existing) return {};
+        return {
+          requests: {
+            ...s.requests,
+            [requestId]: {
+              ...existing,
+              state: 'CANCELLED' as TranslationState
+            }
+          }
+        };
+      });
+      w.api.cancelTranslation(requestId);
+    }
+  },
+
+  clearTranslation: () => {
+    const sessionId = uuidv4();
+    const emptyReq: TranslationRequestState = {
+      id: sessionId,
+      sourceText: '',
+      sourceLang: get().sourceLang,
+      targetLang: get().targetLang,
+      mode: get().qualityMode,
+      state: 'IDLE' as TranslationState,
+      phase: 'PreExecution',
+      translatedText: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    };
+    set((s) => ({
+      activeRequestId: sessionId,
+      focusedRequestId: sessionId,
+      requests: { ...s.requests, [sessionId]: emptyReq }
+    }));
   }
 }));

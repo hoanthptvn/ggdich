@@ -3,6 +3,8 @@ import { windowManager } from '../managers/WindowManager';
 import { mouseHookManager } from '../managers/MouseHookManager';
 import { clipboardManager } from '../managers/ClipboardManager';
 
+import { triggerGate } from '../managers/TriggerGate';
+
 export function registerWindowIpc() {
   ipcMain.on('hide-window', () => {
     windowManager.hide();
@@ -38,47 +40,35 @@ export function registerWindowIpc() {
   });
 
   ipcMain.on('set-quick-translate', (e, enabled: boolean) => {
-    mouseHookManager.setQuickTranslateEnabled(enabled);
+    triggerGate.setQuickTranslateEnabled(enabled);
   });
 
   ipcMain.on('copy-to-clipboard', (e, text) => {
     clipboardManager.writeText(text);
   });
 
-  ipcMain.on('do-replace-text', (e, textToPaste) => {
-    console.log('[window.ipc] do-replace-text received, length:', textToPaste?.length);
+  ipcMain.on('do-replace-text', async (_, textToPaste: string) => {
     mouseHookManager.cancelPendingTranslation();
-    clipboardManager.writeText(textToPaste);
+    const isFocusable = windowManager.win?.isFocusable() || false;
     
-    if (windowManager.win?.isFocusable()) {
-      // Edit tab: The window stole OS focus. We MUST hide/blur it first so the target app regains focus.
-      console.log('[window.ipc] Window is focusable (Edit tab). Hiding first, then pasting...');
-      windowManager.win?.blur();
-      windowManager.hide();
-      setTimeout(() => {
-        mouseHookManager.safePaste();
-      }, 150);
-    } else {
-      // Translate tab: Window was never focusable, target app never lost focus. Paste instantly.
-      console.log('[window.ipc] Window is not focusable (Translate tab). Pasting instantly...');
-      mouseHookManager.safePaste();
-      setTimeout(() => {
-        windowManager.hide();
-      }, 150);
-    }
+    // Delegate to PasteManager's atomic single-shot transaction
+    const { pasteManager } = await import('../managers/PasteManager');
+    await pasteManager.executePaste(textToPaste, isFocusable);
   });
 
-  ipcMain.on('set-focusable', (e, isFocusable: boolean) => {
-    console.log('[window.ipc] set-focusable received:', isFocusable);
+  ipcMain.on('set-focusable', (_, isFocusable: boolean) => {
+    // console.log('[window.ipc] set-focusable received:', isFocusable);
     windowManager.setFocusable(isFocusable);
   });
 
-  ipcMain.on('copy-text', (e, textToCopy) => {
-    console.log('[window.ipc] copy-text received, length:', textToCopy?.length);
-    mouseHookManager.cancelPendingTranslation();
+  ipcMain.on('copy-text', (_, textToCopy: string) => {
+    // console.log('[window.ipc] copy-text received, length:', textToCopy?.length);
     clipboardManager.writeText(textToCopy);
-    windowManager.hide();
-    console.log('[window.ipc] copy-text executed');
+    
+    setTimeout(() => {
+      windowManager.hide();
+      // console.log('[window.ipc] copy-text executed');
+    }, 150);
   });
 
   ipcMain.on('snip-result', (e, croppedBase64) => {

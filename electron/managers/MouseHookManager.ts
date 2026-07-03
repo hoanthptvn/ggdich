@@ -3,59 +3,30 @@ import { createRequire } from 'node:module';
 import { clipboardManager } from './ClipboardManager';
 import { windowManager } from './WindowManager';
 
-const require = createRequire(import.meta.url);
-const { uIOhook, UiohookKey } = require('uiohook-napi');
+import { uIOhook, UiohookKey } from 'uiohook-napi';
 
 const delay = (ms: number) => new Promise(res => setTimeout(res, ms));
 
-export class MouseHookManager {
-  private startX = 0;
-  private startY = 0;
-  private isDragging = false;
-  private lastMouseUpTime = 0;
+import { EventEmitter } from 'node:events';
+
+export class MouseHookManager extends EventEmitter {
   private isCtrlDown = false;
   private isAltDown = false;
   private isShiftDown = false;
   private isWinDown = false;
-  private suspendHookUntil = 0;
-  private isSimulating = false;
-  private isQuickTranslateEnabled = false;
-  private mouseupTimeout: NodeJS.Timeout | null = null;
-  private onTextSelectedCallback: ((text: string) => void) | null = null;
-  private onDirectTranslateCallback: ((text: string) => void) | null = null;
   private onToggleAppCallback: (() => void) | null = null;
   private onStartSnippingCallback: (() => void) | null = null;
-  private lastClickTime = 0;
-  private selectionMaxX = 0;
-  private selectionMaxY = 0;
 
-  private userManuallyCopied = false;
-  private lastSimulatedCopyTime = 0;
+  private mouseDownPos: { x: number, y: number } | null = null;
+  private isHighlighting = false;
+  private suspendHookUntil = 0;
+  private isSimulating = false;
 
-  constructor() {}
-
-  public setOnTextSelected(callback: (text: string) => void) {
-    this.onTextSelectedCallback = callback;
-  }
-
-  public setOnDirectTranslate(callback: (text: string) => void) {
-    this.onDirectTranslateCallback = callback;
-  }
-
-  public setOnToggleApp(callback: () => void) {
-    this.onToggleAppCallback = callback;
-  }
-
-  public setOnStartSnipping(callback: () => void) {
-    this.onStartSnippingCallback = callback;
-  }
-
-  public setQuickTranslateEnabled(enabled: boolean) {
-    this.isQuickTranslateEnabled = enabled;
+  constructor() {
+    super();
   }
 
   public start() {
-
     uIOhook.on('keydown', (e: any) => {
       if (this.isSimulating) return;
       
@@ -77,12 +48,6 @@ export class MouseHookManager {
         isModifier = true;
       }
 
-      // HỦY BỎ LUỒNG DỊCH NGẦM NẾU NGƯỜI DÙNG BẤM PHÍM BẤT KỲ NGAY SAU KHI BÔI ĐEN
-      // Điều này ngăn chặn việc giả lập Ctrl+C phá vỡ các phím tắt của họ (vd: Ctrl+T, Ctrl+F, đánh chữ...)
-      if (!isModifier) {
-        this.cancelPendingTranslation();
-      }
-
       // Check if external snipping tool is activated (PrtScn or Win+Shift+S)
       if (e.keycode === UiohookKey.PrintScreen || e.keycode === 3639 || (this.isWinDown && this.isShiftDown && e.keycode === UiohookKey.S)) {
         this.suspendHookUntil = Date.now() + 15000; // Suspend for 15 seconds
@@ -91,6 +56,8 @@ export class MouseHookManager {
         if (windowManager.miniPopupWin) {
           windowManager.hideMiniPopup();
         }
+        // Phát sự kiện bắt đầu snip
+        this.emit('start-snipping');
       }
 
       // If user presses Escape, Enter, or Ctrl+C, abort suspension
@@ -98,18 +65,33 @@ export class MouseHookManager {
         this.suspendHookUntil = 0;
       }
 
-      // Detect if user manually copies (pressing Ctrl+C)
+      // PASSIVE OBSERVER: Detect if user manually copies (pressing Ctrl+C) (FAST PATH)
       if (this.isCtrlDown && e.keycode === UiohookKey.C) {
-        this.userManuallyCopied = true;
+        (async () => {
+          try {
+            await delay(50); // Give OS a tiny moment to write to clipboard
+            const text = clipboardManager.readText();
+            if (text && text.trim().length > 0) {
+              this.emit('fast-path-copy', text);
+            }
+          } catch (error) {
+             console.error('[MouseHookManager] Fast path clipboard read error:', error);
+          }
+        })();
       }
 
-      // Handle custom hotkeys (Alt + Z)
+      // EXPLICIT INTENT: Handle custom hotkeys (Alt + Z)
       if (this.isAltDown && !this.isCtrlDown && !this.isShiftDown && !this.isWinDown) {
-        if (e.keycode === UiohookKey.Z) {
-          if (this.onToggleAppCallback) {
-            this.onToggleAppCallback();
+          if (e.keycode === UiohookKey.Z) {
+            const text = clipboardManager.readText();
+            if (text && text.trim().length > 0) {
+              this.emit('explicit-translate', text);
+            }
           }
-        }
+          // Legacy toggle app (Alt+X)
+          if (e.keycode === UiohookKey.X) {
+            this.emit('toggle-app');
+          }
       }
     });
 
@@ -132,66 +114,58 @@ export class MouseHookManager {
 
     uIOhook.on('mousedown', (e: any) => {
       if (e.button === 1) { // Left click
+        this.mouseDownPos = { x: e.x, y: e.y };
+        this.isHighlighting = true;
+        
         const cursor = screen.getCursorScreenPoint();
         
-        // Nếu click bắt đầu từ bên trong app, ta không coi đây là thao tác bôi đen ngoài màn hình
-        if (windowManager.isPointInsideWindow(cursor.x, cursor.y)) {
-          this.isDragging = false;
-          return;
-        }
-
         // Ẩn app nếu click ra ngoài (mô phỏng hành vi blur bị mất do focusable=false)
-        if (windowManager.win && windowManager.win.isVisible() && !windowManager.isPinned) {
-          windowManager.win.webContents.send('do-fade-out');
-          setTimeout(() => {
-            if (!windowManager.isPinned) {
-              windowManager.hide();
-            }
-          }, 300);
+        if (!windowManager.isPointInsideWindow(cursor.x, cursor.y)) {
+          if (windowManager.win && windowManager.isVisibleState() && !windowManager.isPinned) {
+            windowManager.win.webContents.send('do-fade-out');
+            setTimeout(() => {
+              if (!windowManager.isPinned) {
+                windowManager.hide();
+              }
+            }, 300);
+          }
+        } else {
+          // KHÔNG cho phép trigger dịch nếu click bắt đầu từ BÊN TRONG popup!
+          this.isHighlighting = false; // Vô hiệu hóa việc tracking bôi đen
         }
-
-        this.startX = e.x;
-        this.startY = e.y;
-        this.isDragging = true;
       }
     });
 
     uIOhook.on('mouseup', (e: any) => {
-      if (e.button === 1 && this.isDragging) {
-        this.isDragging = false;
+      if (e.button === 1 && this.isHighlighting && this.mouseDownPos) {
+        this.isHighlighting = false;
         
-        // Bỏ qua nếu Snipping Tool đang bật
-        if (windowManager.snipWin && windowManager.snipWin.isVisible()) {
-          return;
-        }
-
-        // Bỏ qua nếu người dùng đang bôi đen chữ BÊN TRONG cửa sổ dịch của app
-        const cursor = screen.getCursorScreenPoint();
-        if (windowManager.isPointInsideWindow(cursor.x, cursor.y)) {
-          return;
-        }
-
-        const dx = Math.abs(e.x - this.startX);
-        const dy = Math.abs(e.y - this.startY);
-        const distance = Math.hypot(dx, dy);
+        // Tính khoảng cách kéo chuột
+        const dx = e.x - this.mouseDownPos.x;
+        const dy = e.y - this.mouseDownPos.y;
+        const distance = Math.sqrt(dx * dx + dy * dy);
         
-        this.selectionMaxX = Math.max(e.x, this.startX);
-        this.selectionMaxY = Math.max(e.y, this.startY) + 15; // Offset 15px down
-        
-        const now = Date.now();
-        const isDoubleClick = (now - this.lastClickTime < 500) && (distance <= 10);
-        this.lastClickTime = now;
-        
-        // Nếu vừa dùng Lightshot hoặc Win+Shift+S (đang bị suspend), bỏ qua không copy!
-        if (now < this.suspendHookUntil) {
-           return;
+        // Nếu kéo chuột xa hơn 10px -> Hành động bôi đen
+        if (distance > 10) {
+          if (this.isSimulating) return; // Prevent double trigger within the delay window
+          
+          console.log('[MouseHookManager] Mouse drag detected, waiting for OS selection commit...');
+          
+          // Set simulating true IMMEDIATELY to prevent overlapping double-triggers
+          this.isSimulating = true;
+          
+          // FIX 1: OS SELECTION DELAY BUFFER
+          // Chờ 100ms để Chrome/Word hoàn tất việc commit selection buffer
+          setTimeout(() => {
+            console.log('[MouseHookManager] Firing simulated Ctrl+C');
+            uIOhook.keyTap(UiohookKey.C, [UiohookKey.Ctrl]);
+            setTimeout(() => {
+              this.isSimulating = false;
+            }, 100);
+          }, 100);
         }
-
-        if (distance > 10 || isDoubleClick) {
-          // Người dùng đã bôi đen ngoài app, dịch luôn
-          this.userManuallyCopied = false; // Reset flag
-          this.triggerTranslationFlow();
-        }
+        
+        this.mouseDownPos = null;
       }
     });
 
@@ -202,140 +176,9 @@ export class MouseHookManager {
     uIOhook.stop();
   }
 
-  public safePaste() {
-    this.isSimulating = true;
-    setTimeout(() => {
-      // Force release all modifiers before pasting
-      if (this.isCtrlDown) uIOhook.keyToggle(UiohookKey.Ctrl, 'up');
-      if (this.isAltDown) uIOhook.keyToggle(UiohookKey.Alt, 'up');
-      if (this.isShiftDown) uIOhook.keyToggle(UiohookKey.Shift, 'up');
-      
-      // Use the proven atomic keyTap from uiohook-napi
-      uIOhook.keyTap(UiohookKey.V, [UiohookKey.Ctrl]);
-      
-      setTimeout(() => {
-        this.isSimulating = false;
-      }, 150);
-    }, 50);
-  }
-
-  private isAppFocused(): boolean {
-    const win = windowManager.win;
-    return !!(win && win.isFocused());
-  }
-
-  private triggerTranslationFlow() {
-    if (this.isAppFocused()) return;
-    
-    if (this.mouseupTimeout) clearTimeout(this.mouseupTimeout);
-    
-    this.mouseupTimeout = setTimeout(() => {
-      this.enqueue(async () => {
-        console.log('[MouseHook] triggerTranslationFlow started');
-        this.isSimulating = true;
-        try {
-          clipboardManager.backup();
-          clipboardManager.clear();
-          console.log('[MouseHook] Clipboard cleared, simulating Ctrl+C');
-
-          // Force release Alt before copying so OS doesn't see Ctrl+Alt+C
-          if (this.isAltDown) {
-            uIOhook.keyToggle(UiohookKey.Alt, 'up');
-          }
-
-          // Use atomic keyTap to prevent OS Ctrl key from getting stuck
-          this.lastSimulatedCopyTime = Date.now();
-          uIOhook.keyTap(UiohookKey.C, [UiohookKey.Ctrl]);
-          
-          // Cần phải giải phóng isSimulating để bắt được thao tác Ctrl+C thực tế của user trong 250ms delay!
-          this.isSimulating = false; 
-          
-          await delay(250); // Tăng delay lên 250ms
-              
-          const newClipboardText = clipboardManager.readText();
-          console.log('[MouseHook] Read clipboard:', newClipboardText);
-          
-          if (!this.userManuallyCopied) {
-            clipboardManager.restore();
-          } else {
-            console.log('[MouseHook] User manually copied, skipped clipboard restore');
-          }
-          
-          if (!newClipboardText || newClipboardText.trim() === '') {
-            return;
-          }
-
-          // Trigger API immediately from Main Process
-          import('../services/TranslationEngine').then(({ translationEngine }) => {
-             translationEngine.translateText(
-               newClipboardText, 
-               translationEngine.currentSourceLang, 
-               translationEngine.currentTargetLang, 
-               0
-             );
-          });
-          
-          if (this.onTextSelectedCallback) {
-            this.onTextSelectedCallback(newClipboardText);
-          }
-          
-          const cleanText = this.sanitizeText(newClipboardText);
-          if (!cleanText) return;
-          
-          console.log('[MouseHook] Text selected length:', cleanText.length);
-          if (this.onDirectTranslateCallback) {
-            this.onDirectTranslateCallback(cleanText);
-          }
-        } catch (err) {
-          console.error('[MouseHook] Error in flow:', err);
-        } finally {
-          this.isSimulating = false;
-          // Fix desynced Ctrl state in case user physically released it while simulating
-          this.isCtrlDown = false; 
-          this.isAltDown = false;
-        }
-      });
-    }, 150);
-  }
-  private selectionTimeout: NodeJS.Timeout | null = null;
-  private clipboardQueue: Promise<any> = Promise.resolve();
-
   // Hủy bỏ bất kỳ lệnh dịch ngầm nào đang chờ xử lý (do xung đột click chuột)
   public cancelPendingTranslation() {
-    if (this.mouseupTimeout) {
-      clearTimeout(this.mouseupTimeout);
-      this.mouseupTimeout = null;
-    }
-    if (this.selectionTimeout) {
-      clearTimeout(this.selectionTimeout);
-      this.selectionTimeout = null;
-    }
-  }
-
-  private enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const next = this.clipboardQueue.then(task).catch(task);
-    this.clipboardQueue = next.catch(() => {});
-    return next;
-  }
-
-  // Removed triggerMiniPopupFromSelection
-
-  private sanitizeText(rawText: string): string {
-    if (!rawText) return '';
-    
-    // 1. Giới hạn độ dài (chống tràn RAM hoặc tấn công Payload Too Large vào API)
-    const MAX_LENGTH = 3000;
-    let safeText = rawText;
-    
-    if (safeText.length > MAX_LENGTH) {
-      safeText = safeText.substring(0, MAX_LENGTH) + '\n\n[...Đoạn văn bản quá dài đã bị hệ thống cắt bớt để đảm bảo an toàn...]';
-    }
-      
-    // 2. Loại bỏ các ký tự điều khiển nguy hiểm (Control Characters)
-    // Ngăn chặn các đoạn mã rác hoặc ký tự tàng hình gây lỗi UI hoặc IPC
-    safeText = safeText.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
-    
-    return safeText.trim();
+    // Left empty for compatibility if called elsewhere, as we no longer have pending timeouts
   }
 }
 

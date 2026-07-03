@@ -1,18 +1,30 @@
 /**
  * @vitest-environment jsdom
  */
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import Popup from '../../src/pages/Popup/index';
 import { useTranslationStore } from '../../src/store/translationStore';
 import { vi } from 'vitest';
+import { TranslationSession } from '../../shared/types';
+
+const defaultSession: TranslationSession = {
+  id: '',
+  sourceText: '',
+  translatedText: '',
+  status: 'idle',
+  provider: null,
+  model: null,
+  createdAt: 0,
+  updatedAt: 0
+};
 
 describe('MODULE 1 - Window', () => {
   beforeEach(() => {
-    useTranslationStore.setState({
-      sourceText: '',
-      translatedText: '',
-      isTranslating: false,
+    act(() => {
+      useTranslationStore.setState({
+        session: { ...defaultSession }
+      });
     });
   });
 
@@ -50,10 +62,10 @@ describe('MODULE 1 - Window', () => {
 
 describe('MODULE 3 - Edit Tab', () => {
   beforeEach(() => {
-    useTranslationStore.setState({
-      sourceText: 'Hello',
-      translatedText: 'Xin chào',
-      activeSide: null,
+    act(() => {
+      useTranslationStore.setState({
+        session: { ...defaultSession, sourceText: 'Hello', translatedText: 'Xin chào' }
+      });
     });
   });
 

@@ -1,8 +1,8 @@
 {
-  "name": "work-from-home",
-  "productName": "Work From Home",
+  "name": "work",
+  "productName": "Work",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "main": "dist-electron/main.js",
   "type": "module",
   "scripts": {
@@ -16,14 +16,14 @@
   },
   "build": {
     "npmRebuild": false,
-    "appId": "com.workfromhome.app",
-    "productName": "Work From Home",
+    "appId": "com.work.app",
+    "productName": "Work",
     "directories": {
       "output": "output-build"
     },
     "win": {
-      "target": "portable",
-      "icon": "build/icon.png"
+      "target": "nsis",
+      "icon": "public/icon.ico"
     }
   },
   "dependencies": {
